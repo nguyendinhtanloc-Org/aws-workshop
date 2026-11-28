@@ -105,12 +105,14 @@ TEST_FILES = [
     "src/lambda/ingestor/tests/test_ghn_client.py",
     "src/lambda/ingestor/tests/test_config.py",
     "src/lambda/ingestor/tests/test_handler.py",
-    "src/lambda/ingestor/tests/test_watchlist.py",
+    "src/lambda/ingestor/tests/test_reconciler.py",
     "src/lambda/processor/tests/test_transformer.py",
     "src/lambda/processor/tests/test_ddb_writer.py",
+    "src/lambda/processor/tests/test_fifo_handler.py",
     "src/glue/tests/test_quality.py",
     "src/glue/tests/test_partitioning.py",
     "src/glue/tests/test_schema.py",
+    "tests/test_local_deploy.py",
 ]
 
 
@@ -130,6 +132,8 @@ def main() -> int:
     parser.add_argument("-v", "--verbose", action="store_true", help="print each test")
     args = parser.parse_args()
 
+    # Tests must use explicit fixtures, not developer-local .env values.
+    os.environ.setdefault("PYTHON_DOTENV_DISABLED", "1")
     _install_pytest_shim()
     _install_paths()
     # The client deliberately logs its retries; silence that so the test
