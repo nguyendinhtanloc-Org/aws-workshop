@@ -1,0 +1,29 @@
+{
+  "order_code": "STAGING-ORDER-001",
+  "client_order_code": "CLIENT-ORDER-001",
+  "status": "ready_to_pick",
+  "created_date": "2026-11-30T03:48:23.900Z",
+  "updated_date": "2026-11-30T03:48:36.739Z",
+  "finish_date": null,
+  "weight": 600,
+  "cod_amount": 0,
+  "to_name": "<redacted>",
+  "to_phone": "<redacted>",
+  "to_address": "<redacted>",
+  "to_ward_code": "20101",
+  "to_district_id": 1442,
+  "to_location": {
+    "lat": 10.7780127,
+    "long": 106.7017896,
+    "place_id": "<redacted>"
+  },
+  "items": [
+    {
+      "name": "<redacted>",
+      "quantity": 1,
+      "status": "ready_to_pick"
+    }
+  ],
+  "sensitive_type": "encrypted",
+  "sensitive_hash": "<redacted>"
+}

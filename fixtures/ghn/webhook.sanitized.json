@@ -1,0 +1,17 @@
+{
+  "ShopID": 239364,
+  "Time": "2026-11-30T03:48:36.739Z",
+  "OrderCode": "STAGING-ORDER-001",
+  "ClientOrderCode": "CLIENT-ORDER-001",
+  "Type": "switch_status",
+  "Status": "ready_to_pick",
+  "Description": "<redacted>",
+  "CODAmount": 0,
+  "Weight": 600,
+  "ConvertedWeight": 800,
+  "Length": 25,
+  "Width": 20,
+  "Height": 8,
+  "Fee": {},
+  "TotalFee": 0
+}

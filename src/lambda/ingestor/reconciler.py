@@ -125,7 +125,8 @@ def serving_matches(table: Any, order: dict[str, Any]) -> bool:
     wanted = STATUS_NORMALISATION.get(order["status"], order["status"])
 
     def ts(value: Any) -> datetime:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
     for row in items:
         if row.get("status") != wanted:
