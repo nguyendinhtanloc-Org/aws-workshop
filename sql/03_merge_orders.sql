@@ -3,7 +3,7 @@
 -- Enforces Hierarchical State Machine with Partition Pruning
 -- ============================================================================
 
-MERGE INTO ghn_analytics.orders AS target
+MERGE INTO iceberg.ghn_analytics.orders AS target
 USING (
     SELECT 
         order_code,
@@ -13,7 +13,7 @@ USING (
         delivery_attempt,
         phase_rank,
         created_at,
-        COALESCE(created_date, CAST(CAST(created_at AS DATE) AS VARCHAR)) AS created_date,
+        COALESCE(created_date, CAST(created_at AS DATE)) AS created_date,
         updated_at,
         delivered_at,
         weight,
@@ -26,16 +26,23 @@ USING (
         to_province_id,
         to_district_id
     FROM (
-        SELECT *,
+        SELECT enriched.*,
             ROW_NUMBER() OVER (
-                PARTITION BY order_code 
+                PARTITION BY order_code, created_date
                 ORDER BY 
                     is_terminal DESC, 
                     delivery_attempt DESC, 
                     phase_rank DESC, 
                     updated_at DESC
             ) AS rn
-        FROM bronze_staging
+        FROM (
+            SELECT n.*,
+                (status IN (
+                    'delivered', 'returned', 'cancel', 'cancelled',
+                    'exception', 'lost', 'damage', 'scrap'
+                )) AS is_terminal
+            FROM iceberg.bronze_staging.normalized_orders n
+        ) enriched
     )
     WHERE rn = 1
 ) AS source
