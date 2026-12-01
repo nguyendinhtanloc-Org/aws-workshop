@@ -254,3 +254,7 @@ tmp*/
 *.tmp
 *-payload.json
 *.scratch.*
+
+# Personal AI assistant config
+CLAUDE.md
+.claude/

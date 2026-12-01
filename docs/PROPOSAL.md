@@ -316,7 +316,7 @@ Những mục dưới đây đã có code hoặc tài liệu nhưng chưa đư�
 
 - [ADR 001 - CDK với Python](adr/001-cdk-python.md)
 - [ADR 002 - Thiết kế partition key DynamoDB](adr/002-dynamodb-partition-key.md)
-- [ADR 003 - Athena thay Redshift](adr/003-atena-over-redshift.md)
+- [ADR 003 - Athena thay Redshift](adr/003-athena-over-redshift.md)
 - [ADR 004 - Webhook-first thay polling](adr/004-webhook-first-over-polling.md)
 - [ADR 005 - Athena serverless Iceberg thay Spark/Glue](adr/005-athena-serverless-iceberg-over-spark-glue.md)
 - [ADR 006 - Bảo mật & retention theo Luật 91/2025](adr/006-data-privacy-retention-under-law-91-2025.md)
