@@ -1,185 +1,121 @@
-# Operations Runbook
+# Sổ tay vận hành (Operations Runbook)
 
-Who this is for: anyone on call for the GHN pipeline, including people who
-did not build it.
+Tài liệu dành cho thành viên trực vận hành (on-call) hệ thống **GHN Logistics Analytics Platform**, bao gồm vị trí tài nguyên, cách xử lý cảnh báo và quy trình phục hồi sự cố.
 
-## Where things are
+---
 
-| What | Where to find it |
+## 1. Bản đồ tài nguyên trên AWS
+
+| Thành phần | Nơi tra cứu |
 |---|---|
-| Dashboard | CloudWatch → Dashboards → `GHN-Pipeline-Ops` |
-| Alerts | SNS topic exported by the monitoring stack |
-| Logs | CloudWatch → Logs → `/aws/lambda/<stack>-ingestion-Ingestor` and `-processing-Processor` |
-| Failed records | SQS DLQ, URL exported by the ingestion / processing stack |
-| Raw data | S3 `raw/` (30-day retention) |
-| Order watchlist | DynamoDB table from the base stack's `OrderWatchlistTableName` output |
-| Data warehouse | Athena, workgroup `ghn-analytics` |
-| Dashboards | QuickSight |
+| **Bảng điều khiển tổng hợp** | CloudWatch → Dashboards → `GHN-Pipeline-Ops` |
+| **Kênh nhận cảnh báo** | SNS Topic xuất từ output `AlertTopicArn` của `MonitoringStack` |
+| **Webhook Endpoint** | API Gateway URL xuất từ output `WebhookUrl` của `IngestionStack` |
+| **Nhật ký Lambda (Logs)** | CloudWatch Logs của `WebhookReceiver`, `Reconciler`, `Ingestor` (Master Data) và `Processor` |
+| **Hàng đợi sự kiện & lỗi** | SQS FIFO `WebhookQueue` cùng 3 DLQ (`WebhookDLQ`, `ProcessingDLQ`, `IngestDLQ`) |
+| **Lưu trữ thô** | Bucket S3 xuất từ `RawBucketName` (`raw/webhook/`, `raw/reconciliation/`, `raw/master_data/`) |
+| **Tra cứu thời gian thực** | DynamoDB `OrdersTableName` (`pk = ORDER#<code>`), `OrderWatchlistTableName` (`pk = #WATCH`) |
+| **Kho phân tích Lakehouse** | AWS Glue Database `ghn_analytics` + Athena Workgroup `ghn-analytics` |
 
-## Seeding secrets
+---
 
-The GHN API token is never in the repository. To (re)seed it:
+## 2. Quản lý khóa bí mật (Secrets Management)
+
+Không lưu token thật trong kho mã nguồn. Sau khi triển khai CDK lần đầu (hoặc khi xoay vòng khóa), nạp giá trị vào AWS Secrets Manager:
 
 ```bash
+# 1. Token gọi GHN Open API (dùng cho Master Data, Reconciler và Webhook Enrichment)
 aws secretsmanager put-secret-value \
   --secret-id ghn-analytics-dev-ingestion-ghn-api \
-  --secret-string '{"token":"<token>"}'
+  --secret-string '{"token":"<GHN_API_TOKEN>"}'
+
+# 2. Khóa xác thực Webhook (HMAC secret hoặc Shared Token khớp với GHN Portal)
+aws secretsmanager put-secret-value \
+  --secret-id <WebhookSecretArn-hoac-Ten-Secret> \
+  --secret-string '<WEBHOOK_SECRET_VALUE>'
 ```
 
-If ingestion shows zero records for 15 minutes after seeding, restart the
-schedule or invoke the function manually.
+---
 
-## Order watchlist and webhooks
+## 3. Cơ chế Watchlist & Đối soát tự động (Reconciliation)
 
-The GHN API has **no list-orders endpoint**: `v2/shipping-order/detail`
-requires an `OrderCode`, and order codes only exist once an order is
-created (`v2/shipping-order/create`). So *which* codes to poll is
-pipeline state, not config. It lives in the **`order_watchlist`
-DynamoDB table** (one row per code: `pk="#WATCH"`, `sk=order_code`,
-plus `last_status`, `terminal`, timestamps).
+Vì GHN API không có endpoint liệt kê toàn bộ đơn hàng mà chỉ cho tra cứu theo từng `order_code`:
+1. **Ghi danh (`#WATCH`)**: Mỗi khi `WebhookReceiver` nhận sự kiện mới (hoặc chạy `create_demo_order.py`), mã đơn được ghi vào bảng Watchlist với `terminal = false`.
+2. **Đối soát hằng ngày (`03:00 ICT`)**: EventBridge kích hoạt `Reconciler` (`reconciler.py`) quét các đơn có `terminal = false`:
+   - Cấp khóa phân tán **Fencing Lease** (`pk = #RECON`, `sk = <order_code>`) trên bảng `ReconciliationState` để chống 2 tiến trình chạy đè nhau.
+   - Gọi GHN Order Detail lấy trạng thái mới nhất, băm `business_hash` và đối chiếu với bảng DynamoDB `orders`.
+   - Nếu phát hiện lệch (do rớt webhook trước đó), ghi bản sao vào `raw/reconciliation/` và đẩy sự kiện bù vào `WebhookQueue` (SQS FIFO).
+   - Khi đơn đã đạt trạng thái kết thúc (`delivered`, `returned`, `cancel`, `exception`, `lost`, `damage`, `scrap`) và khớp với bảng Serving, đánh dấu `terminal = true` để ngừng gọi API ở các chu kỳ sau.
 
-How a code enters and leaves the watchlist:
+---
 
-- **Entry:** `scripts/create_demo_order.py` (or a future GHN status
-  webhook) writes a `#WATCH` row with `terminal=false`. The Ingestor
-  picks it up on its next scheduled run - no redeploy. Its
-  `client_order_code` is timestamped, so re-running never duplicates an
-  order (GHN returns the previously created code for a reused
-  `client_order_code`).
-- **Exit:** after each poll the Ingestor records the order's status.
-  When it observes a **terminal** status (delivered / cancelled /
-  failed / returned) it flips the row to `terminal=true`, and that
-  order is no longer polled on later runs - so a large historical
-  watchlist stops costing API calls and Lambda time once the orders
-  settle.
-- **Bootstrap:** `GHN_ORDER_CODES` in `.env` is only a *seed*. Codes
-  sitting there that are not yet in the table are registered on the
-  first scheduled run, after which the table is the single source of
-  truth. (Without AWS credentials the table env var is unset and the
-  Ingestor falls back to the env seed - local / mock runs.)
+## 4. Xử lý các cảnh báo phổ biến (Incident Triage)
 
-Status *history* is not polled: in production, GHN's **Order Status
-Callback (webhook)** pushes status changes to an HTTPS endpoint. Until a
-webhook receiver is deployed, the Ingestor derives one `shipping_status`
-record per polled order (its current status), so the pipeline keeps the
-three-source contract (`master_data`, `orders`, `shipping_status`). When
-a webhook receiver is added, it writes directly to the raw/curated store
-and the derived records become redundant.
+### 4.1. Cảnh báo `WebhookApi5xx` (API Gateway trả lỗi 5xx)
+1. Kiểm tra CloudWatch Logs của hàm `WebhookReceiver`.
+2. Nếu gặp `503 authentication not configured` / `authentication unavailable`: kiểm tra quyền đọc `WebhookSecret` và giá trị secret đã được nạp chưa.
+3. Nếu gặp `503 order detail unavailable` (khi bật `GHN_WEBHOOK_ENRICH_FROM_DETAIL=1`): kiểm tra `GHN_SECRET_ARN`, `GHN_SHOP_ID` hoặc tình trạng GHN Gateway. GHN sẽ tự động gửi lại callback khi nhận mã 5xx.
 
-Ward master data is fetched per district (the ward endpoint requires
-`district_id`); `GHN_WARD_DISTRICTS` bounds that lookup to the districts
-worth keeping.
-
-## Alerts
-
-### Delivery success rate dropped below 90%
-
-**Meaning:** more than 1 in 10 orders is failing or not delivered. Operations
-is feeling it.
-
-1. Open Athena and run the daily KPI query for the last 3 days:
-
-   ```sql
-   SELECT order_date, total_orders, delivered_orders, success_rate
-   FROM ghn_analytics.gold_daily_kpis
-   WHERE order_date >= current_date - interval '3' day
-   ORDER BY order_date;
+### 4.2. Cảnh báo `ProcessingDLQNotEmpty` / `WebhookDLQNotEmpty`
+1. **Tuyệt đối không xóa tay message trong DLQ** trước khi đọc nguyên nhân.
+2. Chạy chế độ xem trước (`--dry-run`) để đọc trường `reason` và nội dung đơn lỗi:
+   ```bash
+   python3 scripts/replay_dlq.py <DLQ_URL> --dry-run
+   ```
+3. Khắc phục nguyên nhân gốc (sửa quy tắc chuẩn hóa, cấp lại quyền DynamoDB/KMS...), sau đó đẩy lại vào hàng đợi SQS FIFO:
+   ```bash
+   python3 scripts/replay_dlq.py <DLQ_URL> --target-queue-url <WEBHOOK_FIFO_URL> --limit 100
    ```
 
-2. Break it down by province:
+### 4.3. Cảnh báo `WebhookQueueOldestMessage > 300s` (Tồn đọng hàng đợi)
+1. Kiểm tra cảnh báo `ProcessorErrors` và log của hàm `Processor`.
+2. Trong SQS FIFO, một message lỗi liên tục trong cùng `MessageGroupId` (`order_code`) sẽ thử lại tối đa 5 lần trước khi sang `WebhookDLQ`, sau đó các sự kiện tiếp theo của đơn đó tự động lưu thông tiếp.
 
-   ```sql
-   SELECT to_province_id, COUNT(*) AS orders, AVG(success_rate) AS rate
-   FROM ghn_analytics.gold_province_kpis
-   WHERE to_province_id IN ( /* provinces from step 1 */ )
-   GROUP BY to_province_id
-   ORDER BY rate;
-   ```
+### 4.4. Kiểm tra nhanh chỉ số chất lượng giao hàng trên Athena
+Mở Athena (workgroup `ghn-analytics`) và chạy truy vấn trên bảng Gold/Silver:
 
-3. If one province dominates the failure, it is almost certainly a carrier
-   issue, not a pipeline issue. Verify the pipeline is healthy (check
-   ingestion lag below) before escalating to Operations.
+```sql
+-- 1. Theo dõi KPI giao hàng 7 ngày gần nhất
+SELECT created_date, total_orders, delivered_orders, returned_orders, failed_orders, avg_lead_time_hours
+FROM ghn_analytics.delivery_kpis
+WHERE created_date >= current_date - interval '7' day
+ORDER BY created_date DESC;
 
-4. If failures are spread across all provinces and the raw ingest rate also
-   dropped, the pipeline itself may be at fault. Check the ingest error rate
-   metric and the DLQ depth.
-
-### Ingestion lag exceeded 5 minutes
-
-1. Check the EventBridge rule `IngestSchedule` is enabled.
-2. Check the last Lambda invocation: any errors? Check for
-   `Rate limited` or `request error` in the logs — the client retries with
-   backoff, so a burst of these means we hit the GHN API rate limit.
-3. If the API is rate limiting us, the Ingestor is already backing off. Wait
-   15 minutes. If it does not recover, reduce the schedule to every 10
-   minutes temporarily and note it in the team channel.
-4. Check DLQ depth. A non-zero depth with a full Ingestor queue means the
-   API is failing, not the pipeline.
-
-### Failed rate above 10%
-
-Same procedure as the success-rate alert, but the pipeline is healthy
-(check ingestion rate is normal first). Escalate to Operations with the
-province breakdown.
-
-### Lead time spiked above 2x the 30-day average
-
-1. Check whether it is a single province or global.
-2. Global + ingestion healthy → likely a carrier capacity issue during peak
-   hours. Confirm with the hourly distribution.
-3. Provincial → check whether that province also shows elevated failed rate.
-
-## Replaying failed records
-
-Never delete from the DLQ by hand until you understand why the record
-failed.
-
-```bash
-# 1. Inspect first — dry run does not delete
-python scripts/replay_dlq.py <dlq-url> --dry-run
-
-# 2. Fix the root cause (schema change, validation rule, transient API error)
-
-# 3. Replay
-python scripts/replay_dlq.py <dlq-url> --limit 100
+-- 2. Phân tích tỷ lệ lỗi theo tỉnh/thành nhận hàng (dùng View đã che mờ PII)
+SELECT to_province_id,
+       count(*) AS total_orders,
+       count_if(status IN ('delivery_fail', 'failed', 'exception', 'lost', 'damage', 'scrap')) AS failed_orders
+FROM ghn_analytics.orders_masked
+WHERE created_date >= current_date - interval '7' day
+GROUP BY to_province_id
+ORDER BY failed_orders DESC;
 ```
 
-The replay script deletes messages from the DLQ as it processes them. Run it
-with `--dry-run` first and read the output.
+---
 
-## Backfilling historical data
+## 5. Vận hành thủ công (Backfill & Triển khai)
 
-Backfills never run inside the scheduled pipeline.
-
-```bash
-python scripts/backfill.py --source orders --days 7 --dry-run
-python scripts/backfill.py --source orders --days 7
-```
-
-## Deploying a change
+### 5.1. Nạp bù lịch sử cho danh sách mã đơn (`backfill.py`)
 
 ```bash
-ruff check src cdk tests scripts && mypy src cdk tests && python3 run_tests.py
-python3 scripts/build_lambdas.py          # bake pip deps into build/lambda-*
-cdk diff --app "python cdk/app.py --minimal"   # review (minimal: skip Glue/Athena/monitoring, saves ~$33/mo NAT)
-cdk deploy --all --app "python cdk/app.py --minimal" --require-approval never
+python3 scripts/backfill.py --days 7 --codes ORDER1,ORDER2 --dry-run
+python3 scripts/backfill.py --days 7 --codes ORDER1,ORDER2
 ```
 
-Drop `--minimal` to include the analytics (Athena + Glue catalog) and monitoring stacks.
-To roll back a bad deploy: `cdk deploy --all --app "python cdk/app.py"` after
-reverting the commit, or use the CloudFormation console's rollback action.
-Raw and curated data are not destroyed by a stack rollback (both buckets use
-RETAIN policy). The GHN secret and DynamoDB table also use RETAIN; delete the
-secret manually after `cdk destroy` so the token is actually gone.
-
-## Idempotency check
-
-To confirm the Processor is not double-writing:
+### 5.2. Kiểm tra trước và khi triển khai thay đổi CDK
 
 ```bash
-aws dynamodb scan --table-name <orders-table> \
-  --projection-expression 'order_code' --select COUNT_DISTINCT
+ruff check src cdk tests scripts
+MYPYPATH=src/lambda/ingestor mypy src/lambda/ingestor --exclude tests
+MYPYPATH=src/lambda/processor mypy src/lambda/processor --exclude tests
+MYPYPATH=src/glue mypy src/glue/lib
+MYPYPATH=cdk mypy cdk
+pytest -m "not integration and not e2e"
+
+python3 scripts/validate_env.py
+python3 scripts/build_lambdas.py
+cdk diff --app "python cdk/app.py"
+cdk deploy --all --app "python cdk/app.py"
 ```
 
-The count of distinct order codes should match the total item count. If not,
-a conditional put was lost — investigate the writer before proceeding.
+Các bucket S3 (`Raw`, `Curated`), bảng DynamoDB và Secrets Manager đều đặt `RemovalPolicy.RETAIN` nên an toàn khi rollback CloudFormation.
