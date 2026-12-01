@@ -120,10 +120,16 @@ class IngestionStack(Stack):
             log_retention=base.log_retention,
             environment={
                 **shared,
+                "GHN_WEBHOOK_AUTH_MODE": os.environ.get("GHN_WEBHOOK_AUTH_MODE", "hmac"),
                 "GHN_WEBHOOK_SECRET_ARN": self.webhook_secret.secret_arn,
+                "GHN_WEBHOOK_ENRICH_FROM_DETAIL": os.environ.get("GHN_WEBHOOK_ENRICH_FROM_DETAIL", "0"),
+                "GHN_SECRET_ARN": self.ghn_secret.secret_arn,
+                "GHN_SHOP_ID": os.environ.get("GHN_SHOP_ID", ""),
+                "GHN_BASE_URL": os.environ.get("GHN_BASE_URL", "https://online-gateway.ghn.vn"),
             },
         )
         self.webhook_secret.grant_read(self.webhook)
+        self.ghn_secret.grant_read(self.webhook)
         self.api = apigateway.LambdaRestApi(self, "WebhookApi", handler=self.webhook, proxy=False)
         self.api.root.add_resource("webhook").add_method("POST")
         self.reconciler = PipelineLambdaFunction(

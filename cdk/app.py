@@ -53,8 +53,9 @@ tags.add("ManagedBy", "cdk")
 tags.add("Owner", "de-team")
 
 minimal = "--minimal" in sys.argv[1:]
+with_vpc = str(app.node.try_get_context("with_vpc") or "").lower() in ("1", "true", "yes")
 
-base = BaseStack(app, f"{project}-{env_name}-base", with_vpc=not minimal, env=env, description="Shared S3 buckets, KMS, IAM (+ VPC with the analytics stack)")
+base = BaseStack(app, f"{project}-{env_name}-base", with_vpc=with_vpc, env=env, description="Shared S3 buckets, KMS, IAM (+ optional VPC)")
 
 ingestion = IngestionStack(
     app, f"{project}-{env_name}-ingestion", env=env, base=base,
