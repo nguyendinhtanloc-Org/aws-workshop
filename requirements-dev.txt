@@ -6,6 +6,7 @@ pytest==8.3.4
 pytest-cov==6.0.0
 pytest-mock==3.14.0
 pre-commit==4.1.0
+pyngrok==7.2.3
 
 # AWS
 aws-cdk-lib==2.174.0
