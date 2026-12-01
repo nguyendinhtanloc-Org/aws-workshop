@@ -113,6 +113,7 @@ TEST_FILES = [
     "src/glue/tests/test_partitioning.py",
     "src/glue/tests/test_schema.py",
     "tests/test_local_deploy.py",
+    "tests/test_lakehouse_projection.py",
 ]
 
 
