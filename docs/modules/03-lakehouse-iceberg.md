@@ -15,17 +15,19 @@ Module này xây dựng toàn bộ **tầng phân tích Lakehouse (Medallion Arc
   - [sql/06_create_local_lakehouse.sql](../../sql/06_create_local_lakehouse.sql) — DDL khởi tạo schema & bảng Iceberg trên Trino local (`iceberg.bronze_staging`, `iceberg.ghn_analytics`).
   - [sql/02_merge_order_events.sql](../../sql/02_merge_order_events.sql) — Câu lệnh `MERGE INTO` bất biến (append-only) cho bảng lịch sử sự kiện `order_events`.
   - [sql/03_merge_orders.sql](../../sql/03_merge_orders.sql) — Câu lệnh `MERGE INTO` áp dụng Two-Level State Machine cho bảng trạng thái hiện hành `orders`.
+  - [sql/07_refresh_gold_kpis.sql](../../sql/07_refresh_gold_kpis.sql) — Câu lệnh `MERGE INTO` nguyên tử tổng hợp bảng Gold `delivery_kpis` (FADR, Return Rate, Lead Time, COD, Shipping Fee, 0 cột PII).
   - [sql/04_maintenance.sql](../../sql/04_maintenance.sql) — Bảo trì nén file nhỏ (`OPTIMIZE BIN_PACK`) và dọn snapshot cũ (`VACUUM` / `expire_snapshots`).
 - **Runtime & Local Lakehouse Scripts:**
   - [src/shared/trino_client.py](../../src/shared/trino_client.py) — Client HTTP kết nối Trino `/v1/statement`, chờ truy vấn hoàn tất và bắt lỗi commit Iceberg.
   - [src/lambda/processor/bronze.py](../../src/lambda/processor/bronze.py) — Ghi file JSON gốc vào MinIO Bronze và commit metadata sự kiện vào `iceberg.bronze.ghn_events`.
-  - [scripts/init_lakehouse_local.py](../../scripts/init_lakehouse_local.py) — Khởi tạo idempotent các schema/bảng Iceberg local qua Trino.
+  - [scripts/init_lakehouse_local.py](../../scripts/init_lakehouse_local.py) — Khởi tạo idempotent các schema/bảng Iceberg local qua Trino (tự động `ALTER TABLE` nâng cấp cột mới không mất dữ liệu).
   - [scripts/project_bronze_to_staging.py](../../scripts/project_bronze_to_staging.py) — Đọc metadata Bronze + JSON trên MinIO, tính `delivery_attempt`, `phase_rank`, `lead_time_hours`, ép kiểu `Decimal` và `MERGE` vào `iceberg.bronze_staging.normalized_orders`.
-  - [scripts/run_lakehouse_local.py](../../scripts/run_lakehouse_local.py) — Thực thi tuần tự `silver_order_events` → `silver_orders` → `gold_kpis` cho một ngày.
+  - [scripts/run_lakehouse_local.py](../../scripts/run_lakehouse_local.py) — Thực thi tuần tự `silver_order_events` → `silver_orders` → `gold_kpis` và hỗ trợ `--maintain` chạy `OPTIMIZE` + `expire_snapshots`.
+  - [scripts/demo_lakehouse_dataset.py](../../scripts/demo_lakehouse_dataset.py) — Nạp bộ đơn mẫu đa trạng thái (giao lần 1, giao lại lần 2 + sự kiện stale, hoàn hàng, hủy, đang giao) để demo KPI thực tế.
   - [scripts/validate_lakehouse.py](../../scripts/validate_lakehouse.py) — Kiểm tra tính toàn vẹn dữ liệu xuyên suốt Staging → Silver → Gold.
 - **Kiểm thử & Hạ tầng AWS:**
-  - [tests/test_lakehouse_projection.py](../../tests/test_lakehouse_projection.py) — Unit test cho logic projection, quy tắc terminal state và kiểm tra hợp đồng SQL.
-  - [cdk/stacks/analytics_stack.py](../../cdk/stacks/analytics_stack.py) — Khai báo AWS Glue Data Catalog (`ghn_analytics`) và Athena Workgroup (`ghn-analytics`, giới hạn 10 GB scan/query).
+  - [tests/test_lakehouse_projection.py](../../tests/test_lakehouse_projection.py) & [tests/test_analytics_stack.py](../../tests/test_analytics_stack.py) — Unit test cho projection, quy tắc terminal state, Gold KPI SQL, maintenance và CDK template assertions.
+  - [cdk/stacks/analytics_stack.py](../../cdk/stacks/analytics_stack.py) — Khai báo AWS Glue Data Catalog (`ghn_analytics`, `bronze_staging`), Athena v3 Workgroup (`ghn-analytics`), 2 Step Functions State Machine (`LakehouseCurationStateMachine`, `LakehouseMaintenanceStateMachine`) và 2 lịch EventBridge tách biệt khung giờ 02:00 ICT.
 
 ---
 
@@ -143,25 +145,20 @@ python3 scripts/verify_webhook_replay.py
 
 ---
 
-## 5. Kiểm thử tự động (Unit Tests)
+## 5. Kiểm thử tự động (Unit & CDK Template Tests)
 
 ```bash
-pytest tests/test_lakehouse_projection.py -v
+pytest tests/test_lakehouse_projection.py tests/test_analytics_stack.py -v
+python3 scripts/demo_lakehouse_dataset.py --date 2026-11-30 --count 12
+python3 scripts/run_lakehouse_local.py --maintain --retention 7d
 ```
-
-Bộ test này kiểm chứng độc lập (không cần Docker):
-- `test_project_record_computes_attempt_and_lead_time`: Đơn giao lỗi 1 lần rồi giao lại thành công tính đúng `delivery_attempt = 2`, `phase_rank = 100`, `lead_time_hours = 6.5`, giữ đúng giá trị `0` và `None`.
-- `test_terminal_status_sql_excludes_retryable_failures`: Đảm bảo `'failed'`, `'delivery_fail'`, `'return_fail'`, `'returning'` không bao giờ bị đưa nhầm vào danh sách terminal.
-- `test_silver_merge_sql_uses_qualified_staging_table`: Đảm bảo `sql/02` và `sql/03` luôn tham chiếu đúng bảng `iceberg.bronze_staging.normalized_orders`.
-
----
 
 ## 6. Hiện trạng Local vs AWS
 
 | Hạng mục | Môi trường Local (Docker) | Môi trường AWS (CDK) |
 |---|---|---|
 | **Object Storage** | MinIO (`warehouse`, `ghn-analytics-bronze`) | S3 `CuratedBucket` + `AthenaResultsBucket` ([BaseStack](../../cdk/stacks/base_stack.py)) |
-| **Catalog** | Iceberg REST Catalog (`:8181`) | AWS Glue Data Catalog `ghn_analytics` ([AnalyticsStack](../../cdk/stacks/analytics_stack.py)) |
+| **Catalog** | Iceberg REST Catalog (`:8181`) | AWS Glue Data Catalog `ghn_analytics` & `bronze_staging` ([AnalyticsStack](../../cdk/stacks/analytics_stack.py)) |
 | **SQL Query Engine** | Trino 435 (`:8080`) | Amazon Athena Engine v3 Workgroup `ghn-analytics` |
-| **Điều phối lịch chạy** | Chạy tay qua `project_bronze_to_staging.py` + `run_lakehouse_local.py` | Bước mở rộng tiếp theo: AWS Step Functions + EventBridge cron 02:00 AM chạy `sql/02` → `03` → Gold → `04_maintenance.sql` |
+| **Điều phối lịch chạy** | `run_lakehouse_local.py --date ... --gold` & `--maintain` | **Sẵn sàng deploy:** 2 AWS Step Functions (`LakehouseCurationStateMachine` chạy mỗi giờ tại `:15`, `LakehouseMaintenanceStateMachine` chạy `OPTIMIZE`/`VACUUM` lúc `02:00 ICT`) |
 
