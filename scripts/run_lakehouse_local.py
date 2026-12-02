@@ -103,36 +103,174 @@ WHEN NOT MATCHED THEN
 
 def gold_kpis(day: str) -> None:
     day = _validate_day(day)
-    execute_sql(f"DELETE FROM iceberg.ghn_analytics.delivery_kpis WHERE created_date = DATE '{day}'")
     execute_sql(f"""
-INSERT INTO iceberg.ghn_analytics.delivery_kpis
-SELECT
-    created_date,
-    count(*) AS total_orders,
-    count_if(status = 'delivered') AS delivered_orders,
-    count_if(status = 'returned') AS returned_orders,
-    count_if(status IN ('delivery_fail','failed','exception','lost','damage','scrap','return_fail')) AS failed_orders,
-    avg(CAST(lead_time_hours AS DOUBLE)) AS avg_lead_time_hours,
-    sum(cod_amount) AS total_cod_amount,
-    current_timestamp AS aggregated_at
-FROM iceberg.ghn_analytics.orders
-WHERE created_date = DATE '{day}'
-GROUP BY created_date
+MERGE INTO iceberg.ghn_analytics.delivery_kpis t
+USING (
+    WITH daily_counts AS (
+        SELECT
+            created_date,
+            CAST(count(*) AS INTEGER) AS total_orders,
+            CAST(count_if(status = 'delivered') AS INTEGER) AS delivered_orders,
+            CAST(count_if(status = 'delivered' AND delivery_attempt = 1) AS INTEGER) AS first_attempt_delivered,
+            CAST(
+                count_if(
+                    status = 'delivered'
+                    OR delivery_attempt > 1
+                    OR status IN (
+                        'delivery_fail', 'failed', 'returned',
+                        'waiting_to_return', 'return', 'return_transporting',
+                        'return_sorting', 'returning', 'return_fail'
+                    )
+                ) AS INTEGER
+            ) AS first_attempt_completed,
+            CAST(count_if(status = 'returned') AS INTEGER) AS returned_orders,
+            CAST(
+                count_if(
+                    status IN (
+                        'delivery_fail', 'failed', 'exception',
+                        'lost', 'damage', 'scrap', 'return_fail'
+                    )
+                ) AS INTEGER
+            ) AS failed_orders,
+            CAST(count_if(is_terminal) AS INTEGER) AS mature_cohort_orders,
+            avg(CAST(lead_time_hours AS DOUBLE)) AS avg_lead_time_hours,
+            COALESCE(sum(cod_amount), DECIMAL '0.00') AS total_cod_amount,
+            COALESCE(sum(shipping_fee), DECIMAL '0.00') AS total_shipping_fee
+        FROM iceberg.ghn_analytics.orders
+        WHERE created_date = DATE '{day}'
+        GROUP BY created_date
+    )
+    SELECT
+        created_date,
+        total_orders,
+        delivered_orders,
+        first_attempt_delivered,
+        first_attempt_completed,
+        returned_orders,
+        failed_orders,
+        mature_cohort_orders,
+        avg_lead_time_hours,
+        round(
+            100.0 * CAST(first_attempt_delivered AS DOUBLE)
+            / NULLIF(CAST(first_attempt_completed AS DOUBLE), 0.0),
+            2
+        ) AS fadr_pct,
+        round(
+            100.0 * CAST(returned_orders AS DOUBLE)
+            / NULLIF(CAST(mature_cohort_orders AS DOUBLE), 0.0),
+            2
+        ) AS return_rate_pct,
+        total_cod_amount,
+        total_shipping_fee,
+        current_timestamp AS aggregated_at
+    FROM daily_counts
+) s
+ON t.created_date = s.created_date
+WHEN MATCHED THEN
+    UPDATE SET
+        total_orders = s.total_orders,
+        delivered_orders = s.delivered_orders,
+        first_attempt_delivered = s.first_attempt_delivered,
+        first_attempt_completed = s.first_attempt_completed,
+        returned_orders = s.returned_orders,
+        failed_orders = s.failed_orders,
+        mature_cohort_orders = s.mature_cohort_orders,
+        avg_lead_time_hours = s.avg_lead_time_hours,
+        fadr_pct = s.fadr_pct,
+        return_rate_pct = s.return_rate_pct,
+        total_cod_amount = s.total_cod_amount,
+        total_shipping_fee = s.total_shipping_fee,
+        aggregated_at = s.aggregated_at
+WHEN NOT MATCHED THEN
+    INSERT (
+        created_date, total_orders, delivered_orders, first_attempt_delivered,
+        first_attempt_completed, returned_orders, failed_orders, mature_cohort_orders,
+        avg_lead_time_hours, fadr_pct, return_rate_pct, total_cod_amount,
+        total_shipping_fee, aggregated_at
+    )
+    VALUES (
+        s.created_date, s.total_orders, s.delivered_orders, s.first_attempt_delivered,
+        s.first_attempt_completed, s.returned_orders, s.failed_orders, s.mature_cohort_orders,
+        s.avg_lead_time_hours, s.fadr_pct, s.return_rate_pct, s.total_cod_amount,
+        s.total_shipping_fee, s.aggregated_at
+    )
 """)
+
+
+MAINTENANCE_TABLES = (
+    "iceberg.ghn_analytics.order_events",
+    "iceberg.ghn_analytics.orders",
+    "iceberg.ghn_analytics.delivery_kpis",
+)
+
+
+def _validate_retention(retention: str) -> str:
+    if not re.fullmatch(r"\d+[dhms]", retention):
+        raise ValueError(f"invalid retention threshold {retention!r}; expected e.g. '7d'")
+    return retention
+
+
+def _table_stats(table: str) -> tuple[int, int]:
+    schema, name = table.rsplit(".", 1)
+    files = int(execute_sql(f'SELECT count(*) FROM {schema}."{name}$files"')[0][0])
+    snapshots = int(execute_sql(f'SELECT count(*) FROM {schema}."{name}$snapshots"')[0][0])
+    return files, snapshots
+
+
+def maintain_tables(retention: str = "7d") -> dict[str, dict[str, int]]:
+    """Run Iceberg bin-pack compaction (OPTIMIZE) and snapshot expiration."""
+    retention = _validate_retention(retention)
+    report: dict[str, dict[str, int]] = {}
+    for table in MAINTENANCE_TABLES:
+        files_before, snaps_before = _table_stats(table)
+        execute_sql(f"ALTER TABLE {table} EXECUTE optimize")
+        execute_sql(
+            f"ALTER TABLE {table} EXECUTE expire_snapshots(retention_threshold => '{retention}')"
+        )
+        files_after, snaps_after = _table_stats(table)
+        report[table] = {
+            "files_before": files_before,
+            "files_after": files_after,
+            "snapshots_before": snaps_before,
+            "snapshots_after": snaps_after,
+        }
+        print(
+            f"[PASS] Maintained {table}: "
+            f"files {files_before} -> {files_after}, "
+            f"snapshots {snaps_before} -> {snaps_after} (retention={retention})"
+        )
+    return report
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--date", required=True, help="created_date to refresh, e.g. 2026-12-01")
+    parser.add_argument("--date", help="created_date to refresh, e.g. 2026-12-01")
     parser.add_argument("--gold", action="store_true", help="also refresh delivery KPIs")
+    parser.add_argument(
+        "--maintain",
+        action="store_true",
+        help="run Iceberg OPTIMIZE and expire_snapshots on Silver/Gold tables",
+    )
+    parser.add_argument(
+        "--retention",
+        default="7d",
+        help="snapshot retention threshold for expire_snapshots (default: 7d)",
+    )
     args = parser.parse_args()
 
-    silver_order_events(args.date)
-    silver_orders(args.date)
-    print(f"[PASS] Silver refresh complete for {args.date}")
-    if args.gold:
-        gold_kpis(args.date)
-        print(f"[PASS] Gold refresh complete for {args.date}")
+    if not args.date and not args.maintain:
+        parser.error("provide --date <YYYY-MM-DD> and/or --maintain")
+
+    if args.date:
+        silver_order_events(args.date)
+        silver_orders(args.date)
+        print(f"[PASS] Silver refresh complete for {args.date}")
+        if args.gold:
+            gold_kpis(args.date)
+            print(f"[PASS] Gold refresh complete for {args.date}")
+
+    if args.maintain:
+        maintain_tables(args.retention)
     return 0
 
 
