@@ -36,7 +36,7 @@ def _get_client(service: str, endpoint: str = LOCALSTACK_ENDPOINT):
 def init_s3():
     print("--> Initializing S3 buckets on LocalStack...")
     s3 = _get_client("s3")
-    buckets = ["ghn-analytics-local-raw"]
+    buckets = [os.environ.get("LOCAL_RAW_BUCKET_NAME", "ghn-analytics-local-raw")]
     for b in buckets:
         try:
             s3.create_bucket(
@@ -74,9 +74,9 @@ def init_dynamodb():
     print("--> Initializing DynamoDB tables on LocalStack...")
     ddb = _get_client("dynamodb")
     tables = [
-        ("ghn-analytics-local-orders", "pk", "sk"),
-        ("ghn-analytics-local-watchlist", "pk", "sk"),
-        ("ghn-analytics-local-state", "pk", "sk"),
+        (os.environ.get("LOCAL_ORDERS_TABLE_NAME", "ghn-analytics-local-orders"), "pk", "sk"),
+        (os.environ.get("LOCAL_WATCHLIST_TABLE_NAME", "ghn-analytics-local-watchlist"), "pk", "sk"),
+        (os.environ.get("LOCAL_STATE_TABLE_NAME", "ghn-analytics-local-state"), "pk", "sk"),
     ]
     for table_name, pk, sk in tables:
         try:
@@ -103,14 +103,18 @@ def init_dynamodb():
 def init_sqs():
     print("--> Initializing SQS Queues on LocalStack...")
     sqs = _get_client("sqs")
-    dlq_name = "ghn-analytics-local-dlq"
+    dlq_name = os.environ.get("LOCAL_DLQ_NAME", "ghn-analytics-local-dlq")
     try:
         resp = sqs.create_queue(QueueName=dlq_name)
         print(f"  [+] Created SQS DLQ {dlq_name}: {resp.get('QueueUrl')}")
     except Exception as e:
-        print(f"  [-] Failed to create queue {dlq_name}: {e}")
+        if "QueueAlreadyExists" in str(e):
+            resp = sqs.get_queue_url(QueueName=dlq_name)
+            print(f"  [*] SQS DLQ {dlq_name} already exists: {resp.get('QueueUrl')}")
+        else:
+            print(f"  [-] Failed to create queue {dlq_name}: {e}")
 
-    fifo_name = "ghn-analytics-local-webhook.fifo"
+    fifo_name = os.environ.get("LOCAL_WEBHOOK_QUEUE_NAME", "ghn-analytics-local-webhook.fifo")
     try:
         resp = sqs.create_queue(
             QueueName=fifo_name,
@@ -121,7 +125,11 @@ def init_sqs():
         )
         print(f"  [+] Created SQS FIFO Queue {fifo_name}: {resp.get('QueueUrl')}")
     except Exception as e:
-        print(f"  [-] Failed to create FIFO queue {fifo_name}: {e}")
+        if "QueueAlreadyExists" in str(e):
+            resp = sqs.get_queue_url(QueueName=fifo_name)
+            print(f"  [*] SQS FIFO Queue {fifo_name} already exists: {resp.get('QueueUrl')}")
+        else:
+            print(f"  [-] Failed to create FIFO queue {fifo_name}: {e}")
 
 
 def verify_webhook_resources():
@@ -129,9 +137,9 @@ def verify_webhook_resources():
     s3 = _get_client("s3")
     ddb = _get_client("dynamodb")
     sqs = _get_client("sqs")
-    s3.head_bucket(Bucket="ghn-analytics-local-raw")
-    ddb.describe_table(TableName="ghn-analytics-local-watchlist")
-    sqs.get_queue_url(QueueName="ghn-analytics-local-webhook.fifo")
+    s3.head_bucket(Bucket=os.environ.get("LOCAL_RAW_BUCKET_NAME", "ghn-analytics-local-raw"))
+    ddb.describe_table(TableName=os.environ.get("LOCAL_WATCHLIST_TABLE_NAME", "ghn-analytics-local-watchlist"))
+    sqs.get_queue_url(QueueName=os.environ.get("LOCAL_WEBHOOK_QUEUE_NAME", "ghn-analytics-local-webhook.fifo"))
     print("  [+] Webhook resources verified on LocalStack")
 
 

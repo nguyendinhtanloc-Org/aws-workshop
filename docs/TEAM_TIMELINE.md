@@ -14,7 +14,7 @@
 
 | Thành viên | Trạng thái hiện tại | Ngày công tương đương | Mã nguồn & Tài liệu đã có sẵn trong Repo | Việc cần làm tiếp theo ngay hôm nay |
 | :--- | :--- | :--- | :--- | :--- |
-| **👤 Member 1**<br>*(Tech Lead & Webhook)* | 🟢 **Đang ở D6**<br>(Xong 100% Tuần 1) | **D1 → D5: ĐÃ XONG**<br>D6: Đang thực hiện | • `docker-compose.local.yml` (4 healthchecks)<br>• `docker/trino/etc/catalog/iceberg.properties`<br>• `scripts/init_local_env.py` (S3, DDB, SQS FIFO)<br>• `src/lambda/ingestor/webhook_handler.py`<br>• `test_webhook_handler.py` (Passed) | **Bắt đầu D6 (Tuần 2):** Xây dựng Lambda Reconciliation Job đọc danh sách mã đơn mở từ DynamoDB Watchlist. |
+| **👤 Member 1**<br>*(Tech Lead & Webhook)* | 🟢 **Đang ở D6**<br>(Xong 100% Tuần 1) | **D1 → D5: ĐÃ XONG**<br>D6: Đang thực hiện | • `docker-compose.yml` (4 healthchecks)<br>• `docker/trino/etc/catalog/iceberg.properties`<br>• `scripts/init_local_env.py` (S3, DDB, SQS FIFO)<br>• `src/lambda/ingestor/webhook_handler.py`<br>• `test_webhook_handler.py` (Passed) | **Bắt đầu D6 (Tuần 2):** Xây dựng Lambda Reconciliation Job đọc danh sách mã đơn mở từ DynamoDB Watchlist. |
 | **👤 Member 2**<br>*(Serving & State Machine)* | 🟢 **Đang ở D10**<br>(Xong Tuần 1 + 80% Tuần 2) | **D1 → D9: ĐÃ XONG**<br>D10: Đang thực hiện | • `transformer.py` (7 terminal states, `delivery_attempt` từ `log`, `phase_rank`)<br>• `ddb_writer.py` (Two-level Hierarchical Condition Expression)<br>• `test_transformer.py`, `test_ddb_writer.py`, `test_fifo_handler.py` (Passed) | **Bắt đầu D10:** Kiểm chứng đóng gói CDK `ProcessingStack` và chuẩn bị benchmark đọc $<10\text{ms}$ trên LocalStack DynamoDB. |
 | **👤 Member 3**<br>*(Lakehouse & Athena SQL)* | 🟡 **Đang ở D5**<br>(Mã SQL xong, cần nạp data) | **D1 → D4, D6 → D8, D10: ĐÃ XONG MÃ NGUỒN SQL** | • `sql/01_create_iceberg_tables.sql`<br>• `sql/02_merge_order_events.sql`<br>• `sql/03_merge_orders.sql`<br>• `sql/04_maintenance.sql` | **Bắt đầu D5 & D9:** Nạp tập Bronze Parquet mẫu vào MinIO/S3 để chạy thử SQL trên Trino; viết câu lệnh SQL tổng hợp bảng `gold.delivery_kpis` (D9). |
 | **👤 Member 4**<br>*(Security, Masking & Luật 91)* | 🟡 **Đang ở D2**<br>(Pháp lý & View xong, cần CDK) | **D1, D5, D6: ĐÃ XONG**<br>D2 → D4: Đang thực hiện | • `docs/adr/006-data-privacy-retention-under-law-91-2025.md`<br>• `sql/05_create_masked_views.sql` (Hỗ trợ cả `REDACTED`) | **Bắt đầu D2, D3, D4:** Kiểm tra/cấu hình AWS KMS Customer Managed Key (CMK), S3 Lifecycle (30 ngày hot → Glacier) và tài liệu IAM Role Matrix. |
@@ -54,11 +54,11 @@
 ---
 
 ### 👤 MEMBER 1: TECH LEAD (HẠ TẦNG, TEST HARNESS, CI/CD & WEBHOOK INGESTION)
-*Sở hữu: `docker-compose.local.yml`, `scripts/init_local_env.py`, `.github/workflows/`, `src/lambda/ingestor/`*
+*Sở hữu: `docker-compose.yml`, `scripts/init_local_env.py`, `.github/workflows/`, `src/lambda/ingestor/`*
 
 #### TUẦN 1 (10/11/2026 – 16/11/2026): DỰNG SÂN CHƠI LOCAL & XÂY DỰNG WEBHOOK RECEIVER
 * [x] **Ngày 1 (D1 - Thứ Ba, 10/11/2026):** [ĐÃ XONG SẴN] Dựng môi trường Docker Compose chuẩn Trino + MinIO + LocalStack + Iceberg REST.
-  * *Tiêu chí hoàn thành (Check):* Chạy `docker compose -f docker-compose.local.yml up -d` $\to$ Cả 4 container healthy.
+  * *Tiêu chí hoàn thành (Check):* Chạy `docker compose -f docker-compose.yml up -d` $\to$ Cả 4 container healthy.
 * [x] **Ngày 2 (D2 - Thứ Tư, 11/11/2026):** [ĐÃ XONG SẴN] Viết script `scripts/init_local_env.py` tự động khởi tạo S3 buckets, DynamoDB, SQS trên LocalStack.
   * *Tiêu chí hoàn thành (Check):* Chạy `python3 scripts/init_local_env.py` $\to$ Trả về `All local resources initialized successfully!`.
 * [x] **Ngày 3 (D3 - Thứ Năm, 12/11/2026):** [ĐÃ XONG SẴN] Xây dựng module xác thực chữ ký HMAC-SHA256 (`src/lambda/ingestor/webhook_handler.py`).
@@ -269,4 +269,4 @@
 2. **Kiểm tra chéo qua Definition of Done (DoD):**
    * Mỗi ngày, từng thành viên chỉ cần mở file checklist này ra, chạy đúng câu lệnh trong phần *(Check)*. Nếu lệnh chạy thành công $\to$ tick vào ô `[x]`.
 3. **Tích hợp cuối tuần (Friday Integration):**
-   * Chiều thứ Sáu hàng tuần (13/11, 20/11, 27/11), cả 5 thành viên ghép các module lại với nhau thông qua file `docker-compose.local.yml`. Bất kỳ lỗi xung đột nào sẽ được giải quyết ngay trong ngày thứ Sáu trước khi sang tuần mới.
+   * Chiều thứ Sáu hàng tuần (13/11, 20/11, 27/11), cả 5 thành viên ghép các module lại với nhau thông qua file `docker-compose.yml`. Bất kỳ lỗi xung đột nào sẽ được giải quyết ngay trong ngày thứ Sáu trước khi sang tuần mới.

@@ -1,0 +1,75 @@
+-- Local Trino Iceberg schemas and tables. Safe to run repeatedly through Trino.
+CREATE SCHEMA IF NOT EXISTS iceberg.bronze_staging;
+CREATE SCHEMA IF NOT EXISTS iceberg.ghn_analytics;
+
+CREATE TABLE IF NOT EXISTS iceberg.bronze_staging.normalized_orders (
+    event_id varchar,
+    order_code varchar,
+    client_order_code varchar,
+    status varchar,
+    event_type varchar,
+    source varchar,
+    created_at timestamp(6) with time zone,
+    updated_at timestamp(6) with time zone,
+    delivered_at timestamp(6) with time zone,
+    created_date date,
+    delivery_attempt integer,
+    phase_rank integer,
+    weight decimal(12, 2),
+    shipping_fee decimal(12, 2),
+    cod_amount decimal(12, 2),
+    lead_time_hours decimal(8, 2),
+    to_name varchar,
+    to_phone varchar,
+    to_address varchar,
+    to_province_id integer,
+    to_district_id integer,
+    raw_uri varchar,
+    raw_sha256 varchar,
+    ingest_time timestamp(6) with time zone
+) WITH (format = 'PARQUET', format_version = 2);
+
+CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.order_events (
+    order_code varchar,
+    status varchar,
+    updated_at timestamp(6) with time zone,
+    created_date date,
+    event_id varchar,
+    delivery_attempt integer,
+    phase_rank integer,
+    ingested_at timestamp(6) with time zone
+) WITH (format = 'PARQUET', format_version = 2);
+
+CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.orders (
+    order_code varchar,
+    client_order_code varchar,
+    status varchar,
+    is_terminal boolean,
+    delivery_attempt integer,
+    phase_rank integer,
+    created_at timestamp(6) with time zone,
+    created_date date,
+    updated_at timestamp(6) with time zone,
+    delivered_at timestamp(6) with time zone,
+    weight decimal(12, 2),
+    shipping_fee decimal(12, 2),
+    cod_amount decimal(12, 2),
+    lead_time_hours decimal(8, 2),
+    to_name varchar,
+    to_phone varchar,
+    to_address varchar,
+    to_province_id integer,
+    to_district_id integer,
+    ingested_at timestamp(6) with time zone
+) WITH (format = 'PARQUET', format_version = 2);
+
+CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.delivery_kpis (
+    created_date date,
+    total_orders integer,
+    delivered_orders integer,
+    returned_orders integer,
+    failed_orders integer,
+    avg_lead_time_hours double,
+    total_cod_amount decimal(14, 2),
+    aggregated_at timestamp(6) with time zone
+) WITH (format = 'PARQUET', format_version = 2);

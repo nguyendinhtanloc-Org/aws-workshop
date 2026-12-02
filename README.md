@@ -1,275 +1,171 @@
 # GHN Logistics Analytics Platform
 
-Data pipeline that ingests order, shipping-status and master data from the
-GHN API and turns it into operational dashboards.
+Nền tảng thu thập, xử lý thời gian thực và phân tích dữ liệu vận đơn **Giao Hàng Nhanh (GHN)** trên AWS theo kiến trúc **Webhook-first + SQS FIFO + Serverless Apache Iceberg**.
 
-## Architecture
+---
+
+## 1. Kiến trúc tổng quan
 
 ```mermaid
 flowchart LR
-  WH[GHN Webhook] --> APIGW[API Gateway]
-  APIGW --> RECV[Webhook Receiver]
+  WH[GHN Webhook] --> APIGW[API Gateway / Local Receiver]
+  APIGW --> RECV[Webhook Handler]
   RECV --> RAW[(S3 Raw)]
+  RECV --> WATCH[(DynamoDB Watchlist)]
   RECV --> FIFO[("SQS FIFO")]
-  RECV --> BRZ[(S3 Bronze)]
   FIFO --> PROC[Lambda Processor]
-  PROC --> DDB[(DynamoDB)]
+  PROC --> DDB[(DynamoDB Orders)]
   PROC --> DLQ[SQS DLQ]
-  BRZ --> MERGE[Athena v3 MERGE]
-  MERGE --> SIL[(Iceberg silver/gold)]
-  SIL --> QS[QuickSight]
-  RECV --> CW[CloudWatch + SNS]
-  PROC --> CW
+  PROC --> BRZ[(Bronze JSON + Iceberg)]
+  BRZ --> STG[(Iceberg Staging)]
+  STG --> SIL[(Iceberg Silver)]
+  SIL --> GOLD[(Iceberg Gold KPIs)]
+  GOLD --> QS[Athena / QuickSight]
 ```
 
-Each layer has one source of truth: S3 raw is the durable backup, S3 bronze is
-the analytics input, the Iceberg silver/gold tables are the analytical source
-of truth, DynamoDB is the real-time lookup, and SQS DLQ holds everything that
-failed.
+Mỗi tầng dữ liệu có **một vai trò duy nhất**:
+- **S3 Raw**: Lưu trữ nguyên bản payload để đối chiếu và phục hồi (retention 30 ngày).
+- **DynamoDB (`orders`, `watchlist`, `state`)**: Tra cứu trạng thái đơn thời gian thực, danh sách đơn mở cần đối soát và khóa phân tán (fencing lease).
+- **SQS FIFO + DLQ**: Đảm bảo thứ tự sự kiện theo `order_code`, chống trùng trong cửa sổ 5 phút và giữ lại mọi bản ghi lỗi để replay.
+- **Bronze → Staging → Silver → Gold (Apache Iceberg)**: Nguồn dữ liệu phân tích chuẩn hóa, áp dụng **Two-Level State Machine** (`is_terminal > delivery_attempt > phase_rank > updated_at`).
 
-## Repository layout
+---
 
-| Path | Purpose |
+## 2. Cấu trúc thư mục
+
+| Đường dẫn | Mục đích |
 |---|---|
-| `cdk/` | AWS CDK app. One stack per logical boundary, reusable constructs in `cdk/constructs/`. |
-| `src/lambda/` | Runtime code for the Ingestor and Processor, each with its own tests. |
-| `src/glue/` | ETL jobs, schemas and data-quality rules. |
-| `tests/` | Integration and end-to-end tests that need a running stack. |
-| `scripts/` | Operational tooling: backfill, DLQ replay, pre-deploy checks. |
-| `quicksight/` | Dashboard assets, exported and deployed as code. |
-| `docs/` | Architecture, runbook and ADRs. |
+| `cdk/` | Hạ tầng AWS CDK (Python): `BaseStack`, `IngestionStack`, `ProcessingStack`, `AnalyticsStack`, `MonitoringStack`. |
+| `src/lambda/ingestor/` | Nhận Webhook GHN, gọi GHN API, đăng ký Watchlist, làm mới Master Data và đối soát (Reconciler). |
+| `src/lambda/processor/` | Tiêu thụ SQS FIFO, chuẩn hóa trạng thái, ghi idempotent vào DynamoDB và lưu Bronze Iceberg. |
+| `src/glue/` | Thư viện kiểm tra chất lượng dữ liệu, phân vùng và schema dùng chung. |
+| `src/shared/` | Client dùng chung giữa các runtime (ví dụ `trino_client.py`). |
+| `sql/` | Bộ câu lệnh Iceberg DDL, `MERGE INTO` Silver/Gold, bảo trì `OPTIMIZE`/`VACUUM` và View che mờ PII. |
+| `scripts/` | Công cụ khởi tạo local, chạy pipeline, giả lập dữ liệu, kiểm tra Lakehouse và vận hành (backfill, DLQ replay). |
+| `fixtures/` | Dữ liệu mẫu GHN đã khử thông tin nhạy cảm (PII) phục vụ kiểm thử hợp đồng dữ liệu. |
+| `tests/` | Kiểm thử tích hợp (LocalStack/MinIO/Trino), kiểm thử Lakehouse và E2E. |
+| `docs/` | Kiến trúc chi tiết, hợp đồng dữ liệu, hướng dẫn webhook local, runbook vận hành và các bản ghi quyết định (ADR). |
 
-## Getting started
+---
+
+## 3. Bắt đầu nhanh (Quickstart)
+
+### Bước 3.1 — Cài đặt môi trường Python & chạy Unit Test (không cần Docker/AWS)
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
+python3 -m venv venv
+source venv/bin/activate          # Windows PowerShell: .\venv\Scripts\Activate.ps1
 pip install -r requirements-dev.txt
 
-ruff check src cdk tests scripts   # lint
-mypy src cdk tests                 # typecheck
-pytest                              # unit tests
+ruff check src cdk tests scripts  # kiểm tra code style & lint
+pytest -m "not integration and not e2e"
+python3 run_tests.py              # bộ chạy unit test độc lập chỉ dùng thư viện chuẩn
 ```
 
-### Trying it without deploying anything
+### Bước 3.2 — Chạy toàn bộ Pipeline ở Local (Docker)
 
-You can exercise the pipeline logic on a laptop, before any AWS resource
-exists. Two ways, depending on what you want to check:
-
-**Check the code logic (no token, no network, no dependencies):**
-
-```bash
-python3 run_tests.py -v
-```
-
-This runs the whole unit suite - validation, transformation, idempotent
-DynamoDB writes, API retry behaviour, data-quality rules - using only
-the Python standard library. Useful on a fresh machine or in CI before
-the toolchain is installed.
-
-**Check that your GHN token works and see the real payloads:**
-
-```bash
-cp .env.example .env      # then paste your token into GHN_API_TOKEN
-python3 scripts/test_api.py        # read-only probe of every endpoint
-```
-
-`scripts/test_api.py` never writes to S3 or DynamoDB. It just calls
-the API and prints the records, so you can confirm the token, the field
-names and the record shapes before anything is deployed.
-
-For a GHN staging order and a real callback through an HTTPS tunnel into
-LocalStack, follow [the local webhook guide](docs/GHN_STAGING_LOCAL_WEBHOOK.md).
-
-### Local configuration
-
-To run the Processor as a Lambda triggered automatically by LocalStack SQS:
-
-```bash
-docker compose up -d
-python scripts/init_local_env.py
-python scripts/deploy_processor_local.py
-python scripts/test_processor_lambda_local.py
-```
-
-The Lambda writes Orders to DynamoDB and archives events to MinIO Bronze
-(JSON objects and an Iceberg table committed through Trino). It does not write
-to curated. `deploy_processor_local.py` automatically detects your Docker/host
-architecture (`x86_64` or `arm64`, overrideable with `LOCAL_LAMBDA_ARCH`) and
-pulls the matching Python 3.12 Lambda runtime image, so it works on Windows,
-macOS (Intel/Apple Silicon), and Linux without manual changes. Stop
-`scripts/run_processor_local.py` while the Lambda mapping is enabled. Run
-deployment again after changing Processor code. The verification script leaves
-one uniquely named test order and its Bronze event for inspection. Failed
-messages retry through SQS and move to the processor FIFO DLQ after five
-receives. LocalStack 3.8 Community resources are ephemeral across container
-recreation, so rerun initialization and deployment afterwards.
-
-`.env` holds local-only settings and is gitignored. The Ingestor reads
-its token from `GHN_API_TOKEN` when `GHN_SECRET_ARN` is unset, and from
-AWS Secrets Manager when it is set - the same code path serves both, so
-what you test locally is what runs in AWS.
+Môi trường local dùng **LocalStack** (`:4566`), **MinIO** (`:9000` / console `:9001`), **Iceberg REST** (`:8181`) và **Trino** (`:8080`).
 
 ```bash
 cp .env.example .env
-```
-
-### Chạy demo local và kiểm tra dữ liệu
-
-Luồng local dùng LocalStack cho S3, DynamoDB, SQS và Lambda; MinIO lưu Bronze/Iceberg; Trino dùng để truy vấn bảng Iceberg. Từ PowerShell tại thư mục gốc repository:
-
-```powershell
-Copy-Item .env.example .env -ErrorAction SilentlyContinue
 docker compose up -d
-python -m pip install -r requirements-dev.txt
-python scripts/init_local_env.py
-python scripts/deploy_processor_local.py
+
+# Khởi tạo bucket/bảng/queue trên LocalStack + MinIO và bảng Iceberg trên Trino
+python3 scripts/init_local_env.py
+python3 scripts/init_lakehouse_local.py
+python3 scripts/validate_local_env.py
+
+# Chạy smoke test tự động (Webhook giả -> SQS FIFO -> Processor -> DynamoDB + MinIO Bronze)
+python3 scripts/smoke_local_pipeline.py --status delivered --minio
+
+# Đẩy dữ liệu từ Bronze sang Staging -> Silver -> Gold trên Trino
+python3 scripts/project_bronze_to_staging.py
+python3 scripts/run_lakehouse_local.py --date $(date -u +%F) --gold
 ```
 
-Kiểm tra dịch vụ:
-
-```powershell
-docker compose ps
-Invoke-RestMethod http://localhost:4566/_localstack/health
-Invoke-RestMethod http://localhost:8080/v1/info
-Invoke-WebRequest http://localhost:9000/minio/health/live
-```
-
-Cách tạo đơn demo nhanh nhất không gọi GHN và không cần token là gửi webhook giả trực tiếp vào handler:
-
-```powershell
-python scripts/demo_webhook.py --status delivering
-python scripts/inspect_local_data.py
-python scripts/inspect_local_data.py --order-code <MA_DON_MAU>
-```
-
-Để tạo đơn thật trên GHN staging, điền `GHN_API_TOKEN`, `GHN_SHOP_ID` và giữ `GHN_BASE_URL=https://dev-online-gateway.ghn.vn` trong `.env`:
-
-```powershell
-python scripts/create_demo_order.py --dry-run --client-order-code STAGING-DEMO-001
-python scripts/create_demo_order.py --client-order-code STAGING-DEMO-001
-```
-
-Kết quả `order_code` được lưu vào `.local_staging_orders.jsonl`. Kiểm tra chi tiết đơn staging:
-
-```powershell
-$env:GHN_ORDER_CODES = "<MA_DON_GHN>"
-python scripts/test_api.py --endpoint orders --limit 1
-```
-
-Để nhận callback staging qua tunnel, chạy server local ở một terminal và forward cổng 8000 bằng ngrok hoặc Cloudflare Tunnel:
-
-```powershell
-python scripts/serve_webhook_local.py
-Invoke-RestMethod http://127.0.0.1:8000/health
-ngrok http 8000
-```
-
-Khai báo URL HTTPS của tunnel trong GHN Developer Portal cùng custom header `X-GHN-Webhook-Token` có giá trị giống `GHN_CALLBACK_SHARED_TOKEN`.
-
-### Kiểm tra từng nơi lưu dữ liệu
-
-Script tổng hợp đọc S3 Raw, hai bảng DynamoDB và SQS FIFO:
-
-```powershell
-python scripts/inspect_local_data.py --order-code <MA_DON>
-```
-
-Script này không xóa message SQS, nhưng việc nhận message sẽ tăng receive count.
-
-Kiểm tra S3 Raw trực tiếp bằng AWS CLI:
-
-```powershell
-$awsLocal = @("--endpoint-url", "http://localhost:4566", "--region", "ap-southeast-1")
-aws s3api list-objects-v2 --bucket ghn-analytics-local-raw @awsLocal
-aws s3 cp s3://ghn-analytics-local-raw/ ./tmp-raw --recursive @awsLocal
-```
-
-Kiểm tra DynamoDB:
-
-```powershell
-aws dynamodb list-tables @awsLocal
-aws dynamodb scan --table-name ghn-analytics-local-watchlist @awsLocal
-aws dynamodb scan --table-name ghn-analytics-local-orders @awsLocal
-```
-
-Kiểm tra SQS FIFO và DLQ:
-
-```powershell
-aws sqs list-queues --queue-name-prefix ghn-analytics-local @awsLocal
-aws sqs get-queue-url --queue-name ghn-analytics-local-webhook.fifo @awsLocal
-```
-
-Kiểm tra Bronze trong MinIO bằng AWS CLI:
-
-```powershell
-$awsMinio = @("--endpoint-url", "http://localhost:9000", "--region", "ap-southeast-1")
-$env:AWS_ACCESS_KEY_ID = "admin"
-$env:AWS_SECRET_ACCESS_KEY = "password123"
-aws s3api list-buckets @awsMinio
-aws s3api list-objects-v2 --bucket ghn-analytics-bronze @awsMinio
-aws s3 cp s3://ghn-analytics-bronze/ ./tmp-bronze --recursive @awsMinio
-```
-
-MinIO Console mở tại <http://localhost:9001>, đăng nhập bằng `admin` và `password123`. Trino mở tại <http://localhost:8080>. Truy vấn thử bảng Iceberg qua Trino:
-
-```powershell
-Invoke-RestMethod -Method Post -Uri http://localhost:8080/v1/statement -Headers @{ "X-Trino-User" = "local" } -ContentType "text/plain" -Body "SHOW TABLES FROM iceberg.bronze"
-Invoke-RestMethod -Method Post -Uri http://localhost:8080/v1/statement -Headers @{ "X-Trino-User" = "local" } -ContentType "text/plain" -Body "SELECT * FROM iceberg.bronze.ghn_events LIMIT 20"
-```
-
-Sau khi sửa code Processor, chạy lại `python scripts/deploy_processor_local.py`. Khi dừng môi trường local:
-
-```powershell
-docker compose down
-```
-
-## Deploying
+*(Tùy chọn)* Nếu muốn LocalStack tự động kích hoạt Processor dưới dạng Lambda container mỗi khi SQS FIFO có message:
 
 ```bash
-aws configure          # once
+python3 scripts/deploy_processor_local.py
+```
+
+### Bước 3.3 — Nhận Webhook qua Tunnel cố định (ngrok)
+
+Khi cần test qua HTTP tunnel hoặc nối với **GHN Staging Portal**:
+1. Đăng ký 1 static domain miễn phí trên [ngrok Dashboard](https://dashboard.ngrok.com/domains), chạy `ngrok config add-authtoken <TOKEN>`.
+2. Điền `NGROK_DOMAIN=<ten-mien>.ngrok-free.dev` và `GHN_CALLBACK_SHARED_TOKEN` (tối thiểu 24 ký tự) vào `.env`.
+3. Chạy ở 3 cửa sổ terminal:
+
+```bash
+# Terminal 1: bật HTTP webhook receiver (127.0.0.1:8000)
+python3 scripts/serve_webhook_local.py
+
+# Terminal 2: mở đường hầm cố định
+ngrok http --url=<NGROK_DOMAIN> 8000
+
+# Terminal 3: kiểm thử E2E replay từ tunnel -> Bronze -> Silver -> Gold
+python3 scripts/verify_webhook_replay.py
+```
+
+Chi tiết nối với tài khoản GHN Staging thật xem tại [docs/local-webhook-guide.md](docs/local-webhook-guide.md).
+
+---
+
+## 4. Tra cứu nhanh các Script trong `scripts/`
+
+| Nhóm | Script | Chức năng |
+|---|---|---|
+| **Khởi tạo** | `init_local_env.py` | Tạo S3, DynamoDB, SQS trên LocalStack và bucket trên MinIO. |
+| | `init_lakehouse_local.py` | Chạy `sql/06_create_local_lakehouse.sql` tạo bảng Iceberg local qua Trino. |
+| **Triển khai** | `build_lambdas.py` | Đóng gói thư viện và mã nguồn cho Ingestor & Processor Lambda. |
+| | `deploy_processor_local.py` | Triển khai Processor Lambda vào LocalStack gắn với SQS FIFO. |
+| **Chạy dịch vụ** | `serve_webhook_local.py` | Chạy HTTP server nhận callback GHN tại `127.0.0.1:8000/webhook/ghn`. |
+| | `run_processor_local.py` | Đọc message từ SQS FIFO và chạy Processor trực tiếp trên máy. |
+| | `project_bronze_to_staging.py` | Đọc Bronze JSON + metadata từ MinIO nạp vào `iceberg.bronze_staging`. |
+| | `run_lakehouse_local.py` | Chạy `MERGE INTO` cập nhật bảng Silver (`order_events`, `orders`) và Gold (`delivery_kpis`). |
+| **Giả lập & Demo** | `demo_webhook.py` | Bắn nhanh 1 sự kiện webhook giả vào LocalStack (không cần internet/token). |
+| | `demo_state_machine.py` | Minh họa trực quan Two-Level State Machine (giao lại lần 2, chống ghi đè). |
+| | `simulate_webhook.py` | Bộ sinh 10.000 đơn mẫu kèm kịch bản lệch đồng hồ và sai thứ tự. |
+| | `create_demo_order.py` / `update_demo_order.py` / `cancel_demo_order.py` | Tạo, sửa, hủy đơn thật trên GHN Staging API. |
+| **Kiểm tra** | `validate_local_env.py` | Kiểm tra sức khỏe toàn bộ container và tài nguyên local. |
+| | `validate_lakehouse.py` | Kiểm tra tính đúng đắn dữ liệu từ Staging → Silver → Gold cho 1 mã đơn. |
+| | `validate_contract_fixtures.py` | Kiểm tra cấu trúc JSON mẫu trong `fixtures/ghn/`. |
+| | `smoke_local_pipeline.py` | Kiểm thử nhanh luồng Ingest → SQS → Processor → DynamoDB/Bronze. |
+| | `verify_webhook_replay.py` | Kiểm thử E2E bắn lặp webhook qua tunnel và xác minh toàn bộ Lakehouse. |
+| | `inspect_local_data.py` | Xem trực tiếp dữ liệu đang lưu trong S3 Raw, DynamoDB và SQS LocalStack. |
+| | `test_api.py` | Thăm dò chỉ đọc (read-only) các endpoint GHN bằng token trong `.env`. |
+| **Vận hành AWS** | `validate_env.py` | Kiểm tra biến môi trường trước khi deploy AWS CDK. |
+| | `replay_dlq.py` | Đẩy lại bản ghi lỗi từ DLQ về SQS FIFO (hỗ trợ `--dry-run`). |
+| | `backfill.py` | Nạp bù dữ liệu lịch sử cho danh sách mã đơn chỉ định. |
+
+---
+
+## 5. Triển khai lên AWS (CDK)
+
+```bash
+aws configure
+python3 scripts/validate_env.py
+python3 scripts/build_lambdas.py
+cdk synth --app "python cdk/app.py" --quiet
 cdk deploy --all --app "python cdk/app.py"
 ```
 
-Deploy order is enforced by stack dependencies: base → {ingestion, streaming,
-processing, analytics, monitoring}.
-
-The GHN API token is never in this repo. Seed it into Secrets Manager
-before the first ingest run:
+Nạp token GHN vào AWS Secrets Manager trước lần chạy đầu tiên (không bao giờ lưu token thật trong Git):
 
 ```bash
 aws secretsmanager put-secret-value \
-  --secret-id ghn-analytics-dev-ingestion/ghn-api \
-  --secret-string '{"token":"<your-token>"}'
+  --secret-id ghn-analytics-dev-ingestion-ghn-api \
+  --secret-string '{"token":"<GHN_API_TOKEN>"}'
 ```
 
-## Daily operations
+---
 
-```bash
-python scripts/validate_env.py             # pre-deploy sanity checks
-python scripts/replay_dlq.py <dlq-url> --dry-run
-python scripts/backfill.py --days 7 --dry-run
-```
+## 6. Tài liệu chi tiết
 
-Alerts land on the SNS topic exported by the monitoring stack. See
-`docs/runbook.md` for what to do when one fires.
-
-## Conventions
-
-Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
-`commitlint` rejects anything else at commit time.
-
-```
-feat(ingestor): add ward master data endpoint
-fix(processor): treat naive timestamps as UTC
-docs(runbook): add kafka lag triage steps
-```
-
-Branch names: `feat/<ticket>-<slug>`, `fix/<ticket>-<slug>`,
-`chore/<ticket>-<slug>`. `main` is protected and deploys automatically.
-
-## Documentation
-
-- `docs/architecture.md` — data flow and design decisions
-- `docs/runbook.md` — operations and incident response
-- `docs/adr/` — architecture decision records
+- [docs/modules/README.md](docs/modules/README.md) — Hướng dẫn "vừa chạy vừa giải thích" chi tiết cho từng module của 5 thành viên.
+- [docs/architecture.md](docs/architecture.md) — Luồng dữ liệu, State Machine, mô hình chi phí và phân tách stack.
+- [docs/data-contracts.md](docs/data-contracts.md) — Ánh xạ trường dữ liệu giữa GHN API, Webhook, DynamoDB và Iceberg.
+- [docs/local-webhook-guide.md](docs/local-webhook-guide.md) — Hướng dẫn kết nối GHN Staging Webhook về môi trường local.
+- [docs/runbook.md](docs/runbook.md) — Quy trình vận hành, xử lý cảnh báo, DLQ replay và backfill.
+- [docs/PROPOSAL.md](docs/PROPOSAL.md) & [docs/adr/](docs/adr/) — Hồ sơ thiết kế hệ thống và lịch sử quyết định kiến trúc.
+- [CONTRIBUTING.md](CONTRIBUTING.md) — Quy tắc đặt tên file, nhánh, commit và tiêu chuẩn kiểm thử.

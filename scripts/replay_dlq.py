@@ -2,22 +2,24 @@
 """Replay failed records from a DLQ back into the pipeline.
 
 Usage:
-    python3 scripts/replay_dlq.py <dlq-url> [--limit 100] [--dry-run]
+    python3 scripts/replay_dlq.py <dlq-url> [--target-queue-url <fifo-url>] [--limit 100] [--dry-run]
 
-A DLQ message holds a rejected record plus the source that produced it.
-Replaying means re-publishing the record to the S3 raw layer under its
-original prefix, which re-triggers the Processor via the S3 notification.
-The write is idempotent (the Processor uses a conditional put), so a
-replay can never create a duplicate row.
+A DLQ message holds either a rejected record envelope `{source, reason, order}`
+(from Processor explicit DLQ routing) or a raw SQS FIFO order payload (from SQS
+redrive). When `--target-queue-url` (or `WEBHOOK_SQS_URL`) is set, records are
+re-queued directly onto the webhook FIFO queue; otherwise an archive copy is
+written under `raw/replay/` in the raw S3 bucket.
 
 The message is deleted from the DLQ only after the re-publish succeeds.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
+from datetime import UTC, datetime
 
 import boto3
 
@@ -26,9 +28,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dlq_url")
     parser.add_argument(
+        "--target-queue-url",
+        default=os.environ.get("WEBHOOK_SQS_URL", ""),
+        help="SQS FIFO queue URL to replay orders into (defaults to WEBHOOK_SQS_URL)",
+    )
+    parser.add_argument(
         "--bucket",
         default=os.environ.get("RAW_BUCKET_NAME", "ghn-analytics-dev-raw"),
-        help="raw bucket to re-publish into",
+        help="raw bucket to archive replayed payloads when no target queue is set",
     )
     parser.add_argument("--limit", type=int, default=100)
     parser.add_argument("--dry-run", action="store_true")
@@ -63,11 +70,21 @@ def main() -> int:
                 body = json.loads(message["Body"])
             except json.JSONDecodeError:
                 print(f"  ! non-JSON body, keeping for manual review: {message['MessageId']}")
-                break
+                failed += 1
+                continue
 
-            source = body.get("source", "unknown")
-            order = body.get("order")
-            reason = body.get("reason")
+            if isinstance(body, dict) and "order" in body and isinstance(body["order"], dict):
+                source = str(body.get("source", "dlq"))
+                order = body["order"]
+                reason = body.get("reason")
+            elif isinstance(body, dict) and "order_code" in body:
+                source = "sqs_redrive"
+                order = body
+                reason = "maxReceiveCount exceeded"
+            else:
+                print(f"  ! unrecognized DLQ payload, keeping for manual review: {message['MessageId']}")
+                failed += 1
+                continue
 
             if args.dry_run:
                 print(f"  [dry-run] {message['MessageId']} source={source} reason={reason}")
@@ -75,14 +92,34 @@ def main() -> int:
                 replayed += 1
                 continue
 
-            key = f"{source}/replay/{message['MessageId']}.json"
-            s3.put_object(
-                Bucket=args.bucket,
-                Key=key,
-                Body=json.dumps({"records": [order]}, ensure_ascii=False).encode("utf-8"),
-                ContentType="application/json",
-            )
-            print(f"  replayed {message['MessageId']} -> s3://{args.bucket}/{key}")
+            if args.target_queue_url:
+                code = str(order.get("order_code") or "UNKNOWN")
+                payload_str = json.dumps(order, ensure_ascii=False, default=str)
+                dedup_id = hashlib.sha256(
+                    f"replay:{message['MessageId']}:{payload_str}".encode()
+                ).hexdigest()
+                send_kwargs: dict[str, object] = {
+                    "QueueUrl": args.target_queue_url,
+                    "MessageBody": payload_str,
+                    "MessageAttributes": {
+                        "source": {"DataType": "String", "StringValue": "dlq_replay"},
+                        "ingest_time": {"DataType": "String", "StringValue": datetime.now(UTC).isoformat()},
+                    },
+                }
+                if args.target_queue_url.endswith(".fifo"):
+                    send_kwargs["MessageGroupId"] = code
+                    send_kwargs["MessageDeduplicationId"] = dedup_id
+                sqs.send_message(**send_kwargs)
+                print(f"  replayed {message['MessageId']} -> {args.target_queue_url}")
+            else:
+                key = f"raw/replay/{message['MessageId']}.json"
+                s3.put_object(
+                    Bucket=args.bucket,
+                    Key=key,
+                    Body=json.dumps({"source": source, "records": [order]}, ensure_ascii=False).encode("utf-8"),
+                    ContentType="application/json",
+                )
+                print(f"  replayed {message['MessageId']} -> s3://{args.bucket}/{key}")
             sqs.delete_message(QueueUrl=args.dlq_url, ReceiptHandle=message["ReceiptHandle"])
             replayed += 1
 

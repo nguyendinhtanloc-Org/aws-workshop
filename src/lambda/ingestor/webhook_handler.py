@@ -89,10 +89,17 @@ def _enrich_created_date(payload: dict[str, Any]) -> dict[str, Any]:
     if not code:
         raise ValueError("missing OrderCode")
     token = os.environ.get("GHN_API_TOKEN", "")
+    if not token and os.environ.get("GHN_SECRET_ARN"):
+        from ingestor_config import get_token
+
+        token = get_token()
     shop = os.environ.get("GHN_SHOP_ID", "")
     base = os.environ.get("GHN_BASE_URL", "")
-    if not token or not shop or base.rstrip("/") != "https://dev-online-gateway.ghn.vn":
-        raise RuntimeError("staging order-detail credentials are not configured")
+    if not token or not shop or base.rstrip("/") not in (
+        "https://dev-online-gateway.ghn.vn",
+        "https://online-gateway.ghn.vn",
+    ):
+        raise RuntimeError("order-detail credentials are not configured")
     from ghn_client import GhnClient
 
     records = GhnClient(token=token, base_url=base, shop_id=shop).fetch_orders(order_codes=[str(code)])
@@ -111,6 +118,10 @@ def _authorized(headers: dict[str, str], body: bytes) -> tuple[bool, bool]:
     mode = os.environ.get("GHN_WEBHOOK_AUTH_MODE", "hmac").lower()
     if mode == "shared_token":
         secret = os.environ.get("GHN_CALLBACK_SHARED_TOKEN", "")
+        if not secret and os.environ.get("GHN_WEBHOOK_SECRET_ARN"):
+            secret = _client("secretsmanager").get_secret_value(
+                SecretId=os.environ["GHN_WEBHOOK_SECRET_ARN"]
+            )["SecretString"]
         if not secret:
             return False, False
         provided = headers.get("x-ghn-webhook-token", "")

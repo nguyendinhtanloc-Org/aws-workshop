@@ -139,8 +139,12 @@ def main() -> int:
         print(f"Startup failed: {type(exc).__name__}. Check staging settings and run init_local_env.py.", file=sys.stderr)
         return 1
     port = int(os.environ.get("LOCAL_WEBHOOK_PORT", "8000"))
+    ngrok_domain = os.environ.get("NGROK_DOMAIN", "").strip().removeprefix("https://").removeprefix("http://").rstrip("/")
     with WebhookServer(("127.0.0.1", port), Receiver) as server:
         print(f"GHN staging webhook receiver listening on http://127.0.0.1:{port}/webhook/ghn")
+        if ngrok_domain:
+            print(f"Configured ngrok static URL: https://{ngrok_domain}/webhook/ghn")
+            print(f"Start tunnel with: ngrok http --url={ngrok_domain} {port}")
         server.serve_forever()
     return 0
 

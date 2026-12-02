@@ -64,6 +64,8 @@ def test_duplicate_and_stale_records_do_not_route_to_dlq() -> None:
     processor._clients["table"] = table
     processor._clients["sqs"] = sqs_mock
     processor.DLQ_URL = "https://sqs.mock/dlq"
+    # Hermetic: never reach a live Trino/MinIO even when MINIO_BRONZE_BUCKET is set.
+    processor.write_order = Mock()
 
     # Simulate conditional check failure (duplicate or stale order)
     table.put_item.side_effect = Exception(
@@ -74,6 +76,8 @@ def test_duplicate_and_stale_records_do_not_route_to_dlq() -> None:
         "Records": [
             {
                 "eventSource": "aws:sqs",
+                "messageId": "message-dup-01",
+                "attributes": {"SentTimestamp": "1767254400000"},
                 "body": json.dumps({
                     "order_code": "GHN-TEST-DUP-01",
                     "status": "delivering",
@@ -130,11 +134,15 @@ def test_valid_order_written_successfully() -> None:
     table = Mock()
     table.put_item.side_effect = None
     processor._clients["table"] = table
+    # Hermetic: never reach a live Trino/MinIO even when MINIO_BRONZE_BUCKET is set.
+    processor.write_order = Mock()
 
     event = {
         "Records": [
             {
                 "eventSource": "aws:sqs",
+                "messageId": "message-valid-01",
+                "attributes": {"SentTimestamp": "1767254400000"},
                 "body": json.dumps({
                     "order_code": "GHN-TEST-VALID-01",
                     "status": "ready_to_pick",
