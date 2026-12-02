@@ -20,6 +20,23 @@ def main() -> int:
             statements.append(statement)
     for statement in statements:
         execute_sql(statement)
+
+    # Evolve existing local Gold table cleanly if created before full KPI columns were added.
+    kpi_columns = (
+        ("first_attempt_delivered", "integer"),
+        ("first_attempt_completed", "integer"),
+        ("mature_cohort_orders", "integer"),
+        ("fadr_pct", "double"),
+        ("return_rate_pct", "double"),
+        ("total_shipping_fee", "decimal(14, 2)"),
+    )
+    existing = {row[0] for row in execute_sql("DESCRIBE iceberg.ghn_analytics.delivery_kpis")}
+    for col_name, col_type in kpi_columns:
+        if col_name not in existing:
+            execute_sql(
+                f"ALTER TABLE iceberg.ghn_analytics.delivery_kpis ADD COLUMN {col_name} {col_type}"
+            )
+
     print("[PASS] Local Iceberg schemas and tables initialized")
     for row in execute_sql("SHOW TABLES FROM iceberg.bronze_staging"):
         print(f"  bronze_staging.{row[0]}")

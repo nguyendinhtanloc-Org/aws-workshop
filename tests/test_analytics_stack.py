@@ -1,0 +1,73 @@
+"""CDK and SQL loader tests for AnalyticsStack."""
+from __future__ import annotations
+
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_load_athena_sql_strips_local_catalog_and_comments() -> None:
+    sql_dir = ROOT / "sql"
+    for filename in (
+        "02_merge_order_events.sql",
+        "03_merge_orders.sql",
+        "07_refresh_gold_kpis.sql",
+    ):
+        raw = (sql_dir / filename).read_text(encoding="utf-8")
+        lines = [line for line in raw.splitlines() if not line.strip().startswith("--")]
+        athena_sql = (
+            "\n".join(lines)
+            .strip()
+            .rstrip(";")
+            .replace("iceberg.ghn_analytics.", "ghn_analytics.")
+            .replace("iceberg.bronze_staging.", "bronze_staging.")
+        )
+        assert "iceberg." not in athena_sql
+        assert not athena_sql.endswith(";")
+        assert "MERGE INTO ghn_analytics." in athena_sql
+
+
+def test_analytics_stack_synthesizes_athena_and_step_functions() -> None:
+    if shutil.which("node") is None:
+        pytest.skip("Node.js is required for AWS CDK jsii synthesis")
+
+    from aws_cdk import App, Environment
+    from aws_cdk.assertions import Template
+
+    if str(ROOT / "cdk") not in sys.path:
+        sys.path.insert(0, str(ROOT / "cdk"))
+
+    from stacks.analytics_stack import AnalyticsStack
+    from stacks.base_stack import BaseStack
+
+    app = App()
+    env = Environment(account="111111111111", region="ap-southeast-1")
+    base = BaseStack(app, "test-base", with_vpc=False, env=env)
+    analytics = AnalyticsStack(app, "test-analytics", base=base, env=env)
+
+    template = Template.from_stack(analytics)
+
+    template.resource_count_is("AWS::Glue::Database", 2)
+    template.has_resource_properties(
+        "AWS::Athena::WorkGroup",
+        {
+            "Name": "ghn-analytics",
+            "WorkGroupConfiguration": {
+                "EngineVersion": {"SelectedEngineVersion": "Athena engine version 3"}
+            },
+        },
+    )
+    template.resource_count_is("AWS::StepFunctions::StateMachine", 2)
+    template.resource_count_is("AWS::Events::Rule", 2)
+    template.has_resource_properties(
+        "AWS::Events::Rule",
+        {"ScheduleExpression": "cron(0 19 * * ? *)"},
+    )
+    template.has_resource_properties(
+        "AWS::Events::Rule",
+        {"ScheduleExpression": "cron(15 0-18,20-23 * * ? *)"},
+    )

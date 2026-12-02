@@ -125,6 +125,7 @@ Chi tiết nối với tài khoản GHN Staging thật xem tại [docs/local-web
 | | `run_lakehouse_local.py` | Chạy `MERGE INTO` cập nhật bảng Silver (`order_events`, `orders`) và Gold (`delivery_kpis`). |
 | **Giả lập & Demo** | `demo_webhook.py` | Bắn nhanh 1 sự kiện webhook giả vào LocalStack (không cần internet/token). |
 | | `demo_state_machine.py` | Minh họa trực quan Two-Level State Machine (giao lại lần 2, chống ghi đè). |
+| | `demo_lakehouse_dataset.py` | Nạp bộ đơn mẫu đa trạng thái vào Bronze → Silver → Gold để demo đầy đủ KPI. |
 | | `simulate_webhook.py` | Bộ sinh 10.000 đơn mẫu kèm kịch bản lệch đồng hồ và sai thứ tự. |
 | | `create_demo_order.py` / `update_demo_order.py` / `cancel_demo_order.py` | Tạo, sửa, hủy đơn thật trên GHN Staging API. |
 | **Kiểm tra** | `validate_local_env.py` | Kiểm tra sức khỏe toàn bộ container và tài nguyên local. |
