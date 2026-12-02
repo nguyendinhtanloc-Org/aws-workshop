@@ -65,12 +65,17 @@ def main() -> int:
             ok &= check("Silver COD", order_cod is not None and float(order_cod) == args.expected_cod, str(order_cod))
 
     gold = execute_sql(f"""
-        SELECT count(*), max(total_orders), max(total_cod_amount)
+        SELECT count(*), max(total_orders), max(delivered_orders), max(first_attempt_delivered),
+               max(mature_cohort_orders), max(fadr_pct), max(return_rate_pct), max(total_cod_amount)
         FROM iceberg.ghn_analytics.delivery_kpis
         WHERE created_date = DATE '{args.date}'
     """)[0]
     ok &= check("Gold KPI is unique", gold[0] == 1, f"rows={gold[0]}")
-    ok &= check("Gold KPI has orders", (gold[1] or 0) > 0, f"total_orders={gold[1]}")
+    ok &= check(
+        "Gold KPI has orders",
+        (gold[1] or 0) > 0,
+        f"total={gold[1]}, delivered={gold[2]}, fadr_pct={gold[5]}, return_rate_pct={gold[6]}, cod={gold[7]}",
+    )
     print(f"Lakehouse validation {'PASSED' if ok else 'FAILED'} for {args.order_code}")
     return 0 if ok else 1
 
