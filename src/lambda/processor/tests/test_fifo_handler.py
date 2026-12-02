@@ -64,6 +64,8 @@ def test_duplicate_and_stale_records_do_not_route_to_dlq() -> None:
     processor._clients["table"] = table
     processor._clients["sqs"] = sqs_mock
     processor.DLQ_URL = "https://sqs.mock/dlq"
+    # Hermetic: never reach a live Trino/MinIO even when MINIO_BRONZE_BUCKET is set.
+    processor.write_order = Mock()
 
     # Simulate conditional check failure (duplicate or stale order)
     table.put_item.side_effect = Exception(
@@ -132,6 +134,8 @@ def test_valid_order_written_successfully() -> None:
     table = Mock()
     table.put_item.side_effect = None
     processor._clients["table"] = table
+    # Hermetic: never reach a live Trino/MinIO even when MINIO_BRONZE_BUCKET is set.
+    processor.write_order = Mock()
 
     event = {
         "Records": [
