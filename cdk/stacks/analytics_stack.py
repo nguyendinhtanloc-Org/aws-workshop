@@ -1,23 +1,42 @@
-"""Analytics stack: Glue Data Catalog + Athena workgroup.
+"""Analytics stack: Glue Data Catalog, Athena v3 workgroup, and Step Functions orchestration.
 
-Silver/gold curation runs as Trino/Athena SQL (sql/02-04) orchestrated by
-Step Functions + EventBridge (M3 D12/D13 build); the old Glue PySpark ETL
-jobs were legacy from the Firehose-era architecture and are removed here.
+Silver/Gold curation runs as Athena Engine v3 Iceberg SQL (sql/02, 03, 07)
+orchestrated by Step Functions + EventBridge, with daily 02:00 ICT maintenance
+(sql/04 OPTIMIZE/VACUUM) isolated in its own non-overlapping window to avoid
+Iceberg OCC commit conflicts.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
-from aws_cdk import CfnOutput, Fn, Stack
+from aws_cdk import CfnOutput, Duration, Fn, Stack
 from aws_cdk import aws_athena as athena
+from aws_cdk import aws_events as events
+from aws_cdk import aws_events_targets as targets
 from aws_cdk import aws_glue as glue
+from aws_cdk import aws_iam as iam
+from aws_cdk import aws_stepfunctions as sfn
+from aws_cdk import aws_stepfunctions_tasks as tasks
 from constructs import Construct
 
 from stacks.base_stack import BaseStack
 
+_SQL_DIR = Path(__file__).resolve().parents[2] / "sql"
+
+
+def _load_athena_sql(filename: str) -> str:
+    """Read a SQL file and strip the local Trino `iceberg.` catalog prefix for Athena."""
+    raw = (_SQL_DIR / filename).read_text(encoding="utf-8")
+    lines = [line for line in raw.splitlines() if not line.strip().startswith("--")]
+    sql = "\n".join(lines).strip().rstrip(";")
+    return sql.replace("iceberg.ghn_analytics.", "ghn_analytics.").replace(
+        "iceberg.bronze_staging.", "bronze_staging."
+    )
+
 
 class AnalyticsStack(Stack):
-    """Hosts the ghn_analytics Glue catalog and the Athena workgroup."""
+    """Hosts the Glue catalog, Athena v3 workgroup, and Iceberg orchestration state machines."""
 
     def __init__(
         self,
@@ -28,10 +47,7 @@ class AnalyticsStack(Stack):
     ) -> None:
         super().__init__(scope, construct_id, **props)
 
-        # --- Glue catalog database ----------------------------------------
-        # catalog_id is the AWS account id; the pseudo-parameter keeps this
-        # region/account agnostic at synth time. Athena serverless reads the
-        # Iceberg tables through this catalog.
+        # --- Glue catalog databases ------------------------------------------
         self.database = glue.CfnDatabase(
             self,
             "AnalyticsDatabase",
@@ -41,8 +57,17 @@ class AnalyticsStack(Stack):
                 description="GHN logistics analytics - silver and gold Iceberg tables",
             ),
         )
+        self.staging_database = glue.CfnDatabase(
+            self,
+            "StagingDatabase",
+            catalog_id=Fn.ref("AWS::AccountId"),
+            database_input=glue.CfnDatabase.DatabaseInputProperty(
+                name="bronze_staging",
+                description="GHN logistics staging - normalized orders input for Silver merges",
+            ),
+        )
 
-        # --- Athena workgroup ------------------------------------------------
+        # --- Athena v3 workgroup ---------------------------------------------
         self.workgroup = athena.CfnWorkGroup(
             self,
             "AnalyticsWorkgroup",
@@ -51,7 +76,6 @@ class AnalyticsStack(Stack):
             recursive_delete_option=False,
             work_group_configuration=athena.CfnWorkGroup.WorkGroupConfigurationProperty(
                 enforce_work_group_configuration=True,
-                # Binding spells it with an underscore: publish_cloud_watch_*.
                 publish_cloud_watch_metrics_enabled=True,
                 bytes_scanned_cutoff_per_query=1024 * 1024 * 1024 * 10,  # 10 GB
                 result_configuration=athena.CfnWorkGroup.ResultConfigurationProperty(
@@ -61,10 +85,143 @@ class AnalyticsStack(Stack):
                     ),
                 ),
                 engine_version=athena.CfnWorkGroup.EngineVersionProperty(
-                    selected_engine_version="AUTO"
+                    selected_engine_version="Athena engine version 3"
                 ),
             ),
         )
 
+        # --- Step Functions: Silver/Gold curation workflow -------------------
+        merge_events = self._athena_step(
+            "MergeOrderEvents", _load_athena_sql("02_merge_order_events.sql")
+        )
+        merge_orders = self._athena_step(
+            "MergeOrders", _load_athena_sql("03_merge_orders.sql")
+        )
+        refresh_gold = self._athena_step(
+            "RefreshGoldKpis", _load_athena_sql("07_refresh_gold_kpis.sql")
+        )
+
+        self.curation_state_machine = sfn.StateMachine(
+            self,
+            "LakehouseCurationStateMachine",
+            definition_body=sfn.DefinitionBody.from_chainable(
+                merge_events.next(merge_orders).next(refresh_gold)
+            ),
+            timeout=Duration.minutes(30),
+        )
+        self._grant_athena_permissions(self.curation_state_machine, base)
+
+        # Hourly curation at :15, skipping 19:00 UTC (02:00 ICT) to avoid maintenance OCC conflicts.
+        self.curation_schedule = events.Rule(
+            self,
+            "LakehouseCurationSchedule",
+            schedule=events.Schedule.cron(minute="15", hour="0-18,20-23"),
+            description="Hourly Silver/Gold Iceberg MERGE outside the 02:00 ICT maintenance window",
+        )
+        self.curation_schedule.add_target(
+            targets.SfnStateMachine(self.curation_state_machine)
+        )
+
+        # --- Step Functions: Daily Iceberg maintenance (02:00 ICT) -----------
+        optimize_orders = self._athena_step(
+            "OptimizeOrders",
+            "OPTIMIZE ghn_analytics.orders REWRITE DATA USING BIN_PACK",
+        )
+        optimize_events = self._athena_step(
+            "OptimizeOrderEvents",
+            "OPTIMIZE ghn_analytics.order_events REWRITE DATA USING BIN_PACK",
+        )
+        vacuum_orders = self._athena_step("VacuumOrders", "VACUUM ghn_analytics.orders")
+        vacuum_events = self._athena_step(
+            "VacuumOrderEvents", "VACUUM ghn_analytics.order_events"
+        )
+
+        self.maintenance_state_machine = sfn.StateMachine(
+            self,
+            "LakehouseMaintenanceStateMachine",
+            definition_body=sfn.DefinitionBody.from_chainable(
+                optimize_orders.next(optimize_events)
+                .next(vacuum_orders)
+                .next(vacuum_events)
+            ),
+            timeout=Duration.minutes(30),
+        )
+        self._grant_athena_permissions(self.maintenance_state_machine, base)
+
+        self.maintenance_schedule = events.Rule(
+            self,
+            "LakehouseMaintenanceSchedule",
+            schedule=events.Schedule.cron(minute="0", hour="19"),
+            description="Daily Iceberg OPTIMIZE and VACUUM at 02:00 Asia/Ho_Chi_Minh (19:00 UTC)",
+        )
+        self.maintenance_schedule.add_target(
+            targets.SfnStateMachine(self.maintenance_state_machine)
+        )
+
         CfnOutput(self, "GlueDatabaseName", value="ghn_analytics")
         CfnOutput(self, "AthenaWorkgroup", value="ghn-analytics")
+        CfnOutput(
+            self,
+            "CurationStateMachineArn",
+            value=self.curation_state_machine.state_machine_arn,
+        )
+        CfnOutput(
+            self,
+            "MaintenanceStateMachineArn",
+            value=self.maintenance_state_machine.state_machine_arn,
+        )
+
+    def _athena_step(self, step_id: str, query_string: str) -> tasks.AthenaStartQueryExecution:
+        """Create a synchronous Athena v3 query step inside Step Functions."""
+        return tasks.AthenaStartQueryExecution(
+            self,
+            step_id,
+            query_string=query_string,
+            work_group="ghn-analytics",
+            query_execution_context=tasks.QueryExecutionContext(
+                database_name="ghn_analytics"
+            ),
+            integration_pattern=sfn.IntegrationPattern.RUN_JOB,
+        )
+
+    def _grant_athena_permissions(
+        self, state_machine: sfn.StateMachine, base: BaseStack
+    ) -> None:
+        """Grant S3, Glue Data Catalog, and Athena workgroup permissions to a state machine."""
+        base.curated_bucket.grant_read_write(state_machine)
+        base.athena_results_bucket.grant_read_write(state_machine)
+        base.raw_bucket.grant_read(state_machine)
+        state_machine.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=[
+                    "glue:GetDatabase",
+                    "glue:GetDatabases",
+                    "glue:GetTable",
+                    "glue:GetTables",
+                    "glue:UpdateTable",
+                    "glue:GetPartition",
+                    "glue:GetPartitions",
+                    "glue:BatchCreatePartition",
+                ],
+                resources=[
+                    f"arn:aws:glue:{self.region}:{self.account}:catalog",
+                    f"arn:aws:glue:{self.region}:{self.account}:database/ghn_analytics",
+                    f"arn:aws:glue:{self.region}:{self.account}:database/bronze_staging",
+                    f"arn:aws:glue:{self.region}:{self.account}:table/ghn_analytics/*",
+                    f"arn:aws:glue:{self.region}:{self.account}:table/bronze_staging/*",
+                ],
+            )
+        )
+        state_machine.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=[
+                    "athena:StartQueryExecution",
+                    "athena:StopQueryExecution",
+                    "athena:GetQueryExecution",
+                    "athena:GetQueryResults",
+                ],
+                resources=[
+                    f"arn:aws:athena:{self.region}:{self.account}:workgroup/ghn-analytics"
+                ],
+            )
+        )
