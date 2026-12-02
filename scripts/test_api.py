@@ -58,6 +58,10 @@ def _show_records(label: str, records: list[dict], limit: int) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--endpoint", choices=["master_data", "shops", "orders", "all"], default="all")
+    parser.add_argument(
+        "--order-code", "--order-codes", dest="order_codes", action="append", default=[],
+        help="order code to fetch; repeat the option for multiple codes (not stored in .env)",
+    )
     parser.add_argument("--limit", type=int, default=2)
     parser.add_argument(
         "--create", action="store_true",
@@ -107,7 +111,9 @@ def main() -> int:
             failures += 1
 
     if args.endpoint in ("orders", "all"):
-        codes = _csv(os.environ.get("GHN_ORDER_CODES", ""))
+        codes = [code for value in args.order_codes for code in _csv(value)]
+        if not codes:
+            codes = _csv(os.environ.get("GHN_ORDER_CODES", ""))
         if not os.environ.get("GHN_SHOP_ID") and not getattr(client, "_rng", None):
             print("\n[orders] GHN_SHOP_ID is required. Run: python scripts/test_api.py --endpoint shops")
             failures += 1

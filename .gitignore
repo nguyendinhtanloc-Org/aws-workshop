@@ -247,6 +247,14 @@ dist/
 pytest_shim.py
 **/pytest_shim.py
 
-# Workspace-only verification tools
+# Workspace-only verification tools and temporary test outputs
 .tools/
 .local_staging_orders.jsonl
+tmp*/
+*.tmp
+*-payload.json
+*.scratch.*
+
+# Personal AI assistant config
+CLAUDE.md
+.claude/

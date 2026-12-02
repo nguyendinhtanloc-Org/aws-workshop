@@ -15,16 +15,23 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import boto3
 
+with contextlib.suppress(ImportError):
+    from dotenv import load_dotenv
+
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "lambda", "ingestor"))
 
-from ghn_client import GhnClient, GhnClientError
+from ghn_client import BASE_URL, GhnClient, GhnClientError
 
 
 def main() -> int:
@@ -34,16 +41,14 @@ def main() -> int:
         "--bucket", default=os.environ.get("RAW_BUCKET_NAME", "ghn-analytics-dev-raw")
     )
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--bucket", default=os.environ.get("RAW_BUCKET_NAME", "ghn-analytics-dev-raw"))
     parser.add_argument(
         "--codes", default="",
         help="comma-separated order codes to backfill (default: GHN_ORDER_CODES)",
     )
     args = parser.parse_args()
 
-    try:
-        token = os.environ["GHN_API_TOKEN"]
-    except KeyError:
+    token = os.environ.get("GHN_API_TOKEN", "").strip()
+    if not token:
         print("ERROR: set GHN_API_TOKEN (or .env with it)", file=sys.stderr)
         return 1
 
@@ -58,7 +63,9 @@ def main() -> int:
               "or pass --codes. The GHN API cannot list orders.", file=sys.stderr)
         return 1
 
-    client = GhnClient(token=token)
+    base_url = os.environ.get("GHN_BASE_URL", BASE_URL)
+    shop_id = os.environ.get("GHN_SHOP_ID", "")
+    client = GhnClient(token=token, base_url=base_url, shop_id=shop_id)
     s3 = boto3.client("s3")
     now = datetime.now(UTC)
 

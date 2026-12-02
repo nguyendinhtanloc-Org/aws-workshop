@@ -113,6 +113,7 @@ TEST_FILES = [
     "src/glue/tests/test_partitioning.py",
     "src/glue/tests/test_schema.py",
     "tests/test_local_deploy.py",
+    "tests/test_lakehouse_projection.py",
 ]
 
 
@@ -132,6 +133,8 @@ def main() -> int:
     parser.add_argument("-v", "--verbose", action="store_true", help="print each test")
     args = parser.parse_args()
 
+    # Tests must use explicit fixtures, not developer-local .env values.
+    os.environ.setdefault("PYTHON_DOTENV_DISABLED", "1")
     _install_pytest_shim()
     _install_paths()
     # The client deliberately logs its retries; silence that so the test
