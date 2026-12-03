@@ -114,6 +114,9 @@ TEST_FILES = [
     "src/glue/tests/test_schema.py",
     "tests/test_local_deploy.py",
     "tests/test_lakehouse_projection.py",
+    "tests/test_simulate_webhook.py",
+    "tests/test_chaos_and_bi.py",
+    "tests/test_monitoring_stack.py",
 ]
 
 
@@ -163,6 +166,9 @@ def main() -> int:
                 continue
             try:
                 fn()
+            except _Skip as exc:
+                if args.verbose:
+                    print(f"  SKIP {rel}::{name} ({exc})")
             except Exception as exc:
                 failed.append(f"{rel}::{name}: {type(exc).__name__}: {exc}")
                 if args.verbose:
