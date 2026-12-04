@@ -97,7 +97,6 @@ SET to_name = {sql_literal(REDACTED)},
     is_redacted = true,
     redacted_at = from_iso8601_timestamp({sql_literal(now)})
 WHERE order_code = {sql_literal(order_code)}
-  AND created_date = DATE {sql_literal(created_date)}
   AND (is_redacted IS NULL OR is_redacted = false)"""
     )
 
