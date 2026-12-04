@@ -44,7 +44,8 @@ class OrderWriter:
                     ConditionExpression=(
                         "(attribute_not_exists(pk) AND attribute_not_exists(sk)) "
                         "OR ("
-                        "(attribute_not_exists(is_terminal) OR is_terminal = :false) "
+                        "(attribute_not_exists(is_redacted) OR is_redacted = :false) "
+                        "AND (attribute_not_exists(is_terminal) OR is_terminal = :false) "
                         "AND ("
                         ":is_terminal = :true "
                         "OR attribute_not_exists(delivery_attempt) "

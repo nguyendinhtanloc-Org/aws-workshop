@@ -102,7 +102,25 @@ python3 scripts/backfill.py --days 7 --codes ORDER1,ORDER2 --dry-run
 python3 scripts/backfill.py --days 7 --codes ORDER1,ORDER2
 ```
 
-### 5.2. Kiểm tra trước và khi triển khai thay đổi CDK
+Raw objects older than 30 days are in Glacier. Restore them before replay/backfill;
+standard retrieval can take several hours.
+
+### 5.2. Quy trình redaction PII đã được phê duyệt
+
+Chỉ chạy sau khi Security/Compliance xác nhận yêu cầu xóa hợp lệ. Lệnh mặc định
+là dry-run; `--apply` mới ghi `REDACTED` vào DynamoDB và Iceberg. Chạy migration
+`sql/08_add_redaction_columns.sql` một lần trước lần redaction đầu tiên.
+
+```bash
+python3 scripts/redact_order.py <order-code> --created-date YYYY-MM-DD
+python3 scripts/redact_order.py <order-code> --created-date YYYY-MM-DD --apply
+```
+
+Redaction đặt `is_redacted=true` để webhook, reconciliation và Iceberg MERGE
+không khôi phục PII sau đó. Không ghi PII vào log; giữ lại mã đơn, thời điểm và
+kết quả thao tác để audit.
+
+### 5.3. Kiểm tra trước và khi triển khai thay đổi CDK
 
 ```bash
 ruff check src cdk tests scripts

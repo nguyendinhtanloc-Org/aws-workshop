@@ -72,7 +72,7 @@ flowchart TD
     FIFO[("SQS FIFO<br/>MessageGroupId = order_code")]
     CRON["EventBridge 03:00<br/>Reconciliation"]
     RECON["Reconciliation Lambda"]
-    RAW[("S3 Raw<br/>JSON - 30 ngày")]
+    RAW[("S3 Raw<br/>JSON - 30 ngày hot → Glacier<br/>hết hạn 1 năm")]
   end
 
   subgraph SERVE
@@ -112,7 +112,7 @@ Mỗi tầng có đúng một nguồn sự thật. Không tầng nào đọc t�
 
 | Tầng | Lưu ở đâu | Là nguồn sự thật cho | Giữ lại |
 |---|---|---|---|
-| Raw | S3 `raw/` | Sao lưu mọi response API gốc | 30 ngày |
+| Raw | S3 `raw/` | Sao lưu mọi response API gốc | 30 ngày Standard → Glacier, hết hạn 365 ngày |
 | Bronze | S3 `bronze/` | Dữ liệu đầu vào cho lớp phân tích | 90 ngày |
 | Silver | Iceberg `orders` / `order_events` | Trạng thái hiện hành + nhật ký sự kiện | Không giới hạn |
 | Gold | Iceberg `delivery_kpis` | KPI vận hành | Không giới hạn |
@@ -218,12 +218,12 @@ Luật này được áp dụng giống hệt ở ba nơi, để DynamoDB và b�
 
 **Ba lớp bảo vệ:**
 
-1. **Mã hóa at-rest** - S3, DynamoDB, SQS dùng AWS KMS Customer Managed Key, tự xoay khóa hằng năm.
+1. **Mã hóa at-rest** - S3 Raw/Curated dùng KMS Customer Managed Keys với rotation; DynamoDB và SQS dùng AWS-managed KMS encryption theo quyết định 2B, tránh chi phí và policy riêng trên hot path.
 2. **Masking ở tầng BI** - Lake Formation chỉ lọc cột, không sinh chuỗi che mờ. Vì vậy dựng View riêng `ghn_analytics.orders_masked`:
    - `to_phone` -> `090*****89`
    - `to_name` -> `N***`
    - Giữ nguyên giá trị `REDACTED` sau khi thực thi quyền được xóa.
-3. **Right to be Forgotten** - khi yêu cầu xóa hợp lệ: cập nhật `to_name`/`to_phone`/`to_address` = `'REDACTED'` trên cả DynamoDB (serving) và `silver.orders` (lakehouse); tầng Raw tự xoá theo lifecycle 30 ngày.
+3. **Right to be Forgotten** - khi yêu cầu xóa hợp lệ: cập nhật `to_name`/`to_phone`/`to_address` = `'REDACTED'` trên cả DynamoDB (serving) và `silver.orders` (lakehouse); tầng Raw chuyển Glacier sau 30 ngày và hết hạn sau 365 ngày.
 
 **Phân quyền dự kiến:** nhóm BI chỉ đọc được `orders_masked`; nhóm CSKH đọc được PII giải mã qua DynamoDB có kiểm soát.
 

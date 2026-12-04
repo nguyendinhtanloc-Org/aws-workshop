@@ -210,6 +210,10 @@ def transform_order(order: dict[str, Any]) -> dict[str, Any]:
         "delivered_at": delivered_at.isoformat() if delivered_at else None,
         "updated_at": updated_at.isoformat(),
         "ingested_at": datetime.now(UTC).isoformat(),
+        "to_name": order.get("to_name"),
+        "to_phone": order.get("to_phone"),
+        "to_address": order.get("to_address"),
+        "is_redacted": bool(order.get("is_redacted", False)),
     }
 
     for field in NUMERIC_FIELDS:

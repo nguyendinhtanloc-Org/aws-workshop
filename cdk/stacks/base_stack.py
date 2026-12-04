@@ -67,10 +67,18 @@ class BaseStack(Stack):
             enforce_ssl=True,
             versioned=True,
             lifecycle_rules=[
+                # ADR 006: retain raw records as statutory evidence. Keep them
+                # hot for 30 days, archive to Glacier, and expire after one year.
                 s3.LifecycleRule(
                     id="raw-expiry",
                     enabled=True,
-                    expiration=Duration.days(30),
+                    transitions=[
+                        s3.Transition(
+                            storage_class=s3.StorageClass.GLACIER,
+                            transition_after=Duration.days(30),
+                        )
+                    ],
+                    expiration=Duration.days(365),
                     noncurrent_version_expiration=Duration.days(7),
                 )
             ],

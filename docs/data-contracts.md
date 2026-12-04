@@ -39,6 +39,8 @@ Tài liệu này định nghĩa rõ ranh giới và ánh xạ trường dữ li�
 | `to_name` | `varchar` | Có | `to_name` | `ToName` | Che thành `N***` trong view `orders_masked` | **Có** |
 | `to_phone` | `varchar` | Có | `to_phone` | `ToPhone` | Che thành `090*****89` trong view `orders_masked` | **Có** |
 | `to_address` | `varchar` | Có | `to_address` | `ToAddress` | Ẩn khỏi view `orders_masked` và bảng Gold | **Có** |
+| `is_redacted` | `boolean` | Không | *(pipeline metadata)* | *(pipeline metadata)* | `true` sau redaction; MERGE/serving không khôi phục PII | Không |
+| `redacted_at` | `timestamp` | Có | *(pipeline metadata)* | *(pipeline metadata)* | Thời điểm redaction để audit | Không |
 | `to_province_id` | `integer` | Có | `to_province_id` | *(thường vắng)* | Giữ nguyên số nguyên (không gộp `0` thành `null`) | Không |
 | `to_district_id` | `integer` | Có | `to_district_id` | *(thường vắng)* | Giữ nguyên số nguyên | Không |
 

@@ -178,7 +178,12 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             except ValueError as exc:
                 if from_sqs:
                     raise
-                logger.warning("rejecting order error=%s raw=%s", exc, order)
+                logger.warning(
+                    "rejecting order_code=%s status=%s error=%s",
+                    order.get("order_code"),
+                    order.get("status"),
+                    exc,
+                )
                 stats["failed"] += 1
                 _send_to_dlq(source=source, reason=str(exc), order=order)
                 continue
