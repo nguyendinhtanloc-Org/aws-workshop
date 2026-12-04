@@ -41,6 +41,7 @@ with contextlib.suppress(ImportError):
 
     load_dotenv(ROOT / ".env")
 
+import project_bronze_to_staging  # noqa: E402
 import reconcile_pipeline  # noqa: E402
 import run_lakehouse_local  # noqa: E402
 import simulate_webhook  # noqa: E402
@@ -160,11 +161,127 @@ def _ingest_webhook_events(
     return stats_list
 
 
+STAGING_COLUMNS = (
+    "event_id",
+    "order_code",
+    "client_order_code",
+    "status",
+    "event_type",
+    "source",
+    "created_at",
+    "updated_at",
+    "delivered_at",
+    "created_date",
+    "delivery_attempt",
+    "phase_rank",
+    "weight",
+    "shipping_fee",
+    "cod_amount",
+    "lead_time_hours",
+    "to_name",
+    "to_phone",
+    "to_address",
+    "to_province_id",
+    "to_district_id",
+    "raw_uri",
+    "raw_sha256",
+    "ingest_time",
+)
+
+
+def _project_missing_bronze_events(day: str) -> int:
+    """Incrementally project only Bronze events not yet in normalized_orders (fast batch)."""
+    import boto3
+    from botocore.config import Config
+
+    q = project_bronze_to_staging.q
+    existing = {
+        str(row[0])
+        for row in execute_sql(
+            "SELECT event_id FROM iceberg.bronze_staging.normalized_orders"
+        )
+    }
+    rows = execute_sql(
+        "SELECT event_id, source, ingest_date, ingest_time, raw_uri, raw_sha256 "
+        "FROM iceberg.bronze.ghn_events "
+        f"WHERE ingest_date >= DATE '{day}' OR event_date = DATE '{day}'"
+    )
+    pending = [row for row in rows if str(row[0]) not in existing]
+    if not pending:
+        return 0
+
+    endpoint = os.environ.get("MINIO_ENDPOINT", "http://localhost:9000")
+    access = os.environ.get("MINIO_ACCESS_KEY", "admin")
+    secret = os.environ.get("MINIO_SECRET_KEY", "password123")
+    bucket = os.environ.get("MINIO_BRONZE_BUCKET", "ghn-analytics-bronze")
+    s3 = boto3.client(
+        "s3",
+        endpoint_url=endpoint,
+        aws_access_key_id=access,
+        aws_secret_access_key=secret,
+        region_name="us-east-1",
+        config=Config(s3={"addressing_style": "path"}),
+    )
+
+    value_rows: list[str] = []
+    for event_id, source, ingest_date, ingest_time, raw_uri, raw_sha256 in pending:
+        key = str(raw_uri).split(f"s3://{bucket}/", 1)[-1]
+        order = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+        staged = project_bronze_to_staging.project_record(
+            order,
+            event_id=str(event_id),
+            source=str(source),
+            ingest_time=ingest_time,
+            raw_uri=str(raw_uri),
+            raw_sha256=str(raw_sha256),
+        )
+        if staged["created_date"] != day and str(ingest_date) != day:
+            continue
+        vals = [
+            q(staged["event_id"]),
+            q(staged["order_code"]),
+            q(staged["client_order_code"]),
+            q(staged["status"]),
+            q(staged["event_type"]),
+            q(staged["source"]),
+            f"from_iso8601_timestamp({q(staged['created_at'])})" if staged["created_at"] else "NULL",
+            f"from_iso8601_timestamp({q(staged['updated_at'])})" if staged["updated_at"] else "NULL",
+            f"from_iso8601_timestamp({q(staged['delivered_at'])})" if staged["delivered_at"] else "NULL",
+            f"DATE {q(staged['created_date'])}" if staged["created_date"] else "NULL",
+            q(staged["delivery_attempt"]),
+            q(staged["phase_rank"]),
+            q(staged["weight"]),
+            q(staged["shipping_fee"]),
+            q(staged["cod_amount"]),
+            q(staged["lead_time_hours"]),
+            q(staged["to_name"]),
+            q(staged["to_phone"]),
+            q(staged["to_address"]),
+            q(staged["to_province_id"]),
+            q(staged["to_district_id"]),
+            q(staged["raw_uri"]),
+            q(staged["raw_sha256"]),
+            f"from_iso8601_timestamp({q(staged['ingest_time'])})"
+            if staged["ingest_time"]
+            else "current_timestamp",
+        ]
+        value_rows.append(f"({', '.join(vals)})")
+
+    if not value_rows:
+        return 0
+
+    col_list = ", ".join(STAGING_COLUMNS)
+    chunk_size = 25
+    for start in range(0, len(value_rows), chunk_size):
+        chunk = ", ".join(value_rows[start : start + chunk_size])
+        execute_sql(
+            f"INSERT INTO iceberg.bronze_staging.normalized_orders ({col_list}) VALUES {chunk}"
+        )
+    return len(value_rows)
+
+
 def _refresh_lakehouse(day: str, *, with_gold: bool = True) -> None:
-    cmd_proj = [sys.executable, str(SCRIPTS_DIR / "project_bronze_to_staging.py"), "--date", day]
-    res = subprocess.run(cmd_proj, cwd=ROOT, capture_output=True, text=True)
-    if res.returncode != 0:
-        raise RuntimeError(f"project_bronze_to_staging failed: {res.stderr or res.stdout}")
+    _project_missing_bronze_events(day)
     run_lakehouse_local.silver_order_events(day)
     run_lakehouse_local.silver_orders(day)
     if with_gold:
@@ -398,7 +515,7 @@ def run_tc04(day: str) -> dict[str, Any]:
         f"SELECT count(*), count(DISTINCT event_id) FROM iceberg.ghn_analytics.order_events "
         f"WHERE created_date = DATE '{day}'"
     )[0]
-    _refresh_lakehouse(day, with_gold=False)
+    run_lakehouse_local.silver_order_events(day)
     after = execute_sql(
         f"SELECT count(*), count(DISTINCT event_id) FROM iceberg.ghn_analytics.order_events "
         f"WHERE created_date = DATE '{day}'"
@@ -550,19 +667,25 @@ def main() -> int:
     selected = set(args.cases)
     results: list[dict[str, Any]] = []
 
-    print(f"=== Member 5 Chaos Test Suite (run_id={run_id}, date={args.date}) ===")
-    if "TC-01" in selected:
-        results.append(run_tc01(runtime, cfg, run_id, args.date, args.tc01_count))
-    if "TC-02" in selected:
-        results.append(run_tc02(runtime, run_id, args.date))
-    if "TC-03" in selected:
-        results.append(run_tc03(runtime, run_id, args.date))
-    if "TC-04" in selected:
-        results.append(run_tc04(args.date))
-    if "TC-05" in selected:
-        results.append(run_tc05(runtime, run_id))
-    if "TC-06" in selected:
-        results.append(run_tc06(run_id))
+    print(f"=== Member 5 Chaos Test Suite (run_id={run_id}, date={args.date}) ===", flush=True)
+    runners: list[tuple[str, Any]] = [
+        ("TC-01", lambda: run_tc01(runtime, cfg, run_id, args.date, args.tc01_count)),
+        ("TC-02", lambda: run_tc02(runtime, run_id, args.date)),
+        ("TC-03", lambda: run_tc03(runtime, run_id, args.date)),
+        ("TC-04", lambda: run_tc04(args.date)),
+        ("TC-05", lambda: run_tc05(runtime, run_id)),
+        ("TC-06", lambda: run_tc06(run_id)),
+    ]
+    for case_id, fn in runners:
+        if case_id not in selected:
+            continue
+        t0 = time.monotonic()
+        print(f"[RUN]  {case_id}...", flush=True)
+        res_item = fn()
+        elapsed = time.monotonic() - t0
+        results.append(res_item)
+        tag = "PASS" if res_item["passed"] else "FAIL"
+        print(f"[{tag}] {case_id} ({elapsed:.1f}s): {res_item['detail']}", flush=True)
 
     print("\n=== Chaos Test Summary ===")
     passed_count = 0
