@@ -86,9 +86,18 @@ def redact_ddb(table: Any, item: dict[str, Any], now: str) -> str:
     return "redacted"
 
 
-def redact_iceberg(order_code: str, created_date: str, table: str, now: str, apply: bool) -> None:
+def redact_iceberg(order_code: str, table: str, now: str, apply: bool) -> str:
+    """Redact the Iceberg row and report whether it was already redacted."""
+    rows = execute_sql(
+        f"SELECT is_redacted FROM {table} "
+        f"WHERE order_code = {sql_literal(order_code)} LIMIT 1"
+    )
+    if not rows:
+        return "not-found"
+    if bool(rows[0][0]):
+        return "already-redacted"
     if not apply:
-        return
+        return "pending"
     execute_sql(
         f"""UPDATE {table}
 SET to_name = {sql_literal(REDACTED)},
@@ -99,6 +108,7 @@ SET to_name = {sql_literal(REDACTED)},
 WHERE order_code = {sql_literal(order_code)}
   AND (is_redacted IS NULL OR is_redacted = false)"""
     )
+    return "redacted"
 
 
 def main() -> int:
@@ -143,8 +153,11 @@ def main() -> int:
         return 0
 
     ddb_result = redact_ddb(ddb_table, item, now)
-    redact_iceberg(args.order_code, created_date, iceberg_table, now, apply=True)
-    print(f"[PASS] DynamoDB: {ddb_result}; Iceberg: redacted")
+    iceberg_result = redact_iceberg(args.order_code, iceberg_table, now, apply=True)
+    if iceberg_result == "not-found":
+        print(f"[FAIL] Iceberg order not found for {args.order_code}")
+        return 1
+    print(f"[PASS] DynamoDB: {ddb_result}; Iceberg: {iceberg_result}")
     return 0
 
 
