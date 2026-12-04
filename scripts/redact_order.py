@@ -116,7 +116,15 @@ def main() -> int:
 
     import boto3
 
-    ddb_table = boto3.resource("dynamodb").Table(args.table)
+    endpoint = os.environ.get("LOCALSTACK_ENDPOINT")
+    ddb_kwargs: dict[str, Any] = {"region_name": os.environ.get("AWS_DEFAULT_REGION", "ap-southeast-1")}
+    if endpoint:
+        ddb_kwargs.update(
+            endpoint_url=endpoint,
+            aws_access_key_id=os.environ.get("AWS_ACCESS_KEY_ID", "test"),
+            aws_secret_access_key=os.environ.get("AWS_SECRET_ACCESS_KEY", "test"),
+        )
+    ddb_table = boto3.resource("dynamodb", **ddb_kwargs).Table(args.table)
     items = find_order(ddb_table, args.order_code, args.created_date)
     if not items:
         print(f"[FAIL] no DynamoDB order found for {args.order_code}")
