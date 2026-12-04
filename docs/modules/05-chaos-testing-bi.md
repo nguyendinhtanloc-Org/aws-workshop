@@ -11,8 +11,14 @@ Module này xây dựng bộ sinh dữ liệu hỗn loạn (**Chaos Simulator** 
 
 ### Danh sách mã nguồn sở hữu
 - [scripts/simulate_webhook.py](../../scripts/simulate_webhook.py) — Bộ sinh 10.000 đơn hàng (70% happy path, 15% retry delivery, 10% return, 5% cancel; 5% lệch đồng hồ; >6% sai thứ tự) kèm ký HMAC.
+- [scripts/run_chaos_suite.py](../../scripts/run_chaos_suite.py) — Bộ 6 kịch bản Chaos Test tự động (`TC-01` → `TC-06`: đối soát MD5, retry delivery lần 2, chống out-of-order stale, idempotent `order_events`, fencing lease contention, Iceberg compaction).
+- [scripts/reconcile_pipeline.py](../../scripts/reconcile_pipeline.py) — Công cụ đối soát 3 lớp `Source ↔ DynamoDB ↔ Iceberg` (số lượng, trạng thái chuẩn hóa, MD5 và `% Drift`).
 - [scripts/smoke_local_pipeline.py](../../scripts/smoke_local_pipeline.py) — Smoke test tự động đầu-cuối trên LocalStack + MinIO.
 - [scripts/verify_webhook_replay.py](../../scripts/verify_webhook_replay.py) — Kiểm thử E2E bắn lặp webhook qua tunnel ngrok và xác minh toàn bộ Lakehouse.
+- [scripts/verify_bi_kpis.py](../../scripts/verify_bi_kpis.py) — Xác minh 4 KPI BI và kiểm tra che mờ PII trên Trino local từ `quicksight/kpi_queries.sql`.
+- [quicksight/README.md](../../quicksight/README.md) & [quicksight/kpi_queries.sql](../../quicksight/kpi_queries.sql) — Thiết kế Dashboard 4 KPI QuickSight, câu lệnh SQL chuẩn Athena/Trino và hướng dẫn triển khai.
+- [tests/test_simulate_webhook.py](../../tests/test_simulate_webhook.py), [tests/test_chaos_and_bi.py](../../tests/test_chaos_and_bi.py) & [tests/test_monitoring_stack.py](../../tests/test_monitoring_stack.py) — Unit test cho generator 10k đơn, logic đối soát 3 lớp, rào chắn chống rò rỉ PII trên SQL BI và `MonitoringStack`.
+- [docs/reports/member5-test-report.md](../reports/member5-test-report.md) — Báo cáo nghiệm thu tổng hợp kết quả 6 Chaos Tests, đối soát 3 lớp (`Drift = 0.00%`), 4 KPI BI không PII và kiểm chứng `MonitoringStack`.
 - [run_tests.py](../../run_tests.py) — Bộ chạy unit test không cần thư viện ngoài.
 - [cdk/stacks/monitoring_stack.py](../../cdk/stacks/monitoring_stack.py) — Dashboard vận hành CloudWatch, cảnh báo SNS và giới hạn ngân sách.
 
@@ -47,8 +53,15 @@ python3 scripts/smoke_local_pipeline.py --status delivered --minio
 # Bước 3: Chạy kiểm thử E2E replay qua tunnel ngrok -> Bronze -> Staging -> Silver -> Gold
 python3 scripts/verify_webhook_replay.py
 
-# Bước 4: Xem trợ giúp bộ sinh dữ liệu chaos 10.000 đơn
-python3 scripts/simulate_webhook.py --help
+# Bước 4: Chạy bộ 6 kịch bản Chaos Test (TC-01 -> TC-06) trên LocalStack + MinIO + Trino
+python3 scripts/run_chaos_suite.py --date 2026-12-01 --tc01-count 8
+
+# Bước 5: Đối soát 3 lớp (Source <-> DynamoDB <-> Iceberg) và kiểm tra 4 KPI BI không PII
+python3 scripts/reconcile_pipeline.py --date 2026-12-01
+python3 scripts/verify_bi_kpis.py
+
+# Bước 6: Sinh bộ dữ liệu chaos 10.000 đơn mẫu
+python3 scripts/simulate_webhook.py generate --output /tmp/10k_orders.jsonl
 ```
 
 > **Kịch bản lỗi cần trình bày:** Chạy bộ chaos có sự kiện đến ngược thứ tự (`out-of-order`) và lệch đồng hồ (`clock-skew`) để chứng minh hệ thống vẫn hội tụ về đúng trạng thái cuối cùng ở cả DynamoDB và Silver Iceberg.

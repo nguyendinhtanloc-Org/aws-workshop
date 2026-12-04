@@ -1,0 +1,87 @@
+# Amazon QuickSight BI Dashboard Specification (Member 5)
+
+Tài liệu thiết kế lớp BI vận hành cho nền tảng **GHN Enterprise Data Lakehouse**, kết nối trực tiếp tới **Amazon Athena Engine v3** (`ghn-analytics` workgroup) và có thể kiểm chứng số liệu cục bộ trên **Trino 435**.
+
+---
+
+## 1. Hợp đồng dữ liệu & Tuân thủ Luật 91/2025/QH15
+
+- **Nguồn dữ liệu được phép dùng cho BI:**
+  1. `ghn_analytics.delivery_kpis` *(Gold Iceberg — không có bất kỳ cột PII nào)*
+  2. `ghn_analytics.orders_masked` *(Silver Masked View — che mờ `to_name_masked`, `to_phone_masked`, hỗ trợ `REDACTED`)*
+- **Tuyệt đối không kết nối QuickSight vào bảng `ghn_analytics.orders` gốc.** Vai trò IAM của nhóm BI chỉ được cấp quyền `SELECT` trên `delivery_kpis` và `orders_masked`.
+
+---
+
+## 2. Layout Dashboard (Mockup & 4 Visual Cốt Lõi)
+
+```text
++----------------------------------------------------------------------------------+
+|  GHN OPERATIONS DASHBOARD      [Filter: Date Range]   [Filter: to_province_id]   |
++---------------------+---------------------+---------------------+----------------+
+| KPI Card 1          | KPI Card 2          | KPI Card 3          | KPI Card 4     |
+| Total Orders        | FADR (%)            | Return Rate (%)     | Avg Lead Time  |
+| SUM(total_orders)   | AVG(fadr_pct)       | AVG(return_rate_pct)| AVG(lead_time) |
++---------------------+---------------------+---------------------+----------------+
+| [Chart 1: Combo Bar + Line]               | [Chart 2: Line Chart]                |
+| Daily Volume & First-Attempt Delivery %   | Mature Cohort Return Rate (%)        |
+| X: created_date                           | X: created_date                      |
+| Bars: total_orders, delivered_orders      | Line: return_rate_pct                |
+| Line: fadr_pct (Target >= 90%)            | Tooltip: returned / mature_cohort    |
++-------------------------------------------+--------------------------------------+
+| [Chart 3: Line / Trend Chart]             | [Chart 4: Stacked Bar / Pivot Table] |
+| Avg Pick-to-Delivery Lead Time (Hours)    | Shipping Fee & COD by Province       |
+| X: created_date                           | Group: to_province_id (orders_masked)|
+| Y: avg_lead_time_hours                    | Values: total_shipping_fee,          |
+| Ref line: 30-day rolling avg              |         total_cod_amount, orders     |
++-------------------------------------------+--------------------------------------+
+```
+
+### Định nghĩa công thức 4 KPI (khớp `sql/07_refresh_gold_kpis.sql`)
+
+| KPI | Nguồn | Công thức | Ngưỡng cảnh báo (Runbook) |
+|---|---|---|---|
+| **Daily Order Volume** | `delivery_kpis` | `COUNT(*)` theo `created_date` | Giảm đột ngột > 50% kiểm tra Ingestor |
+| **FADR (%)** *(First-Attempt Delivery Rate)* | `delivery_kpis` | `100.0 * first_attempt_delivered / NULLIF(first_attempt_completed, 0)` | `< 90%` cảnh báo vận hành |
+| **Return Rate (%)** *(Mature Cohort)* | `delivery_kpis` | `100.0 * returned_orders / NULLIF(mature_cohort_orders, 0)` | `> 10%` cần phân tích theo tỉnh |
+| **Avg Lead Time (Hours)** | `delivery_kpis` | `AVG(lead_time_hours)` của đơn đã giao | `> 2x` trung bình 30 ngày |
+| **Shipping Fee & COD theo tỉnh** | `orders_masked` | `SUM(shipping_fee)`, `SUM(cod_amount)` nhóm theo `created_date, to_province_id` | Không chứa PII |
+
+---
+
+## 3. Kiểm chứng số liệu BI tại Local (Trino + MinIO)
+
+Trước khi dựng trên AWS QuickSight, chạy script xác minh tự động trên Trino local:
+
+```bash
+# 1. Nạp tập dữ liệu mẫu nhiều trạng thái (nếu chưa chạy Chaos Suite)
+python3 scripts/demo_lakehouse_dataset.py --date 2026-12-01 --count 12
+
+# 2. Tạo/cập nhật View orders_masked và chạy toàn bộ 4 KPI query + kiểm tra che mờ PII
+python3 scripts/verify_bi_kpis.py
+
+# 3. (Tùy chọn) Xuất CSV và Dashboard HTML sẵn sàng lưu PDF (0$ chi phí AWS)
+python3 scripts/verify_bi_kpis.py \
+  --export-dir /tmp/member5_bi_export \
+  --export-html /tmp/member5_bi_dashboard.html
+```
+
+---
+
+## 4. Hướng dẫn triển khai Amazon QuickSight trên AWS
+
+1. **Cấp quyền IAM cho QuickSight:**
+   - Trong QuickSight → **Manage QuickSight → Security & permissions**, cấp quyền đọc **Amazon Athena**, **AWS Glue Data Catalog**, bucket kết quả Athena (`AthenaResultsBucket`) và KMS key tương ứng cho `curated_bucket` (chỉ áp dụng cho `delivery_kpis` và `orders_masked`).
+2. **Tạo Data Source:**
+   - **Datasets → New dataset → Athena**.
+   - Đặt tên `ghn-athena-v3`, chọn Athena Workgroup: **`ghn-analytics`** → bấm **Validate connection**.
+3. **Tạo 2 Datasets (chọn chế độ SPICE, lịch refresh hàng giờ sau Step Functions):**
+   - Dataset 1: `ghn_analytics.delivery_kpis` (dùng cho KPI 1, KPI 2, KPI 3 và 4 KPI Cards).
+   - Dataset 2: `ghn_analytics.orders_masked` (dùng cho KPI 4 theo tuyến `to_province_id`).
+   - Có thể kiểm tra đối chiếu bằng các câu SQL trong [`quicksight/kpi_queries.sql`](kpi_queries.sql).
+4. **Dựng Analysis & Filter:**
+   - Tạo 4 KPI cards ở hàng trên và 4 biểu đồ theo layout mục 2.
+   - Thêm 2 filter gắn vào tất cả visual: `created_date` (Date range) và `to_province_id` (Multi-select dropdown).
+5. **Publish & Xuất PDF nghiệm thu:**
+   - **Share → Publish dashboard** đặt tên `GHN-Logistics-Operations-BI`.
+   - **Export → Export to PDF** để lưu bản nghiệm thu cuối kỳ.
