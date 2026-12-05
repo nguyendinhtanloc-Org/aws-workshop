@@ -18,6 +18,7 @@ from aws_cdk import aws_glue as glue
 from aws_cdk import aws_iam as iam
 from aws_cdk import aws_stepfunctions as sfn
 from aws_cdk import aws_stepfunctions_tasks as tasks
+from cdk_constructs.lambda_function import PipelineLambdaFunction
 from constructs import Construct
 
 from stacks.base_stack import BaseStack
@@ -91,6 +92,29 @@ class AnalyticsStack(Stack):
         )
 
         # --- Step Functions: Silver/Gold curation workflow -------------------
+        self.bronze_projector = PipelineLambdaFunction(
+            self,
+            "BronzeProjector",
+            code_path="build/lambda-processor",
+            handler="bronze_projector.lambda_handler",
+            timeout=Duration.minutes(5),
+            memory_size=512,
+            reserved_concurrent_executions=2,
+            log_retention=base.log_retention,
+            environment={
+                "RAW_BUCKET_NAME": base.raw_bucket.bucket_name,
+                "CURATED_BUCKET_NAME": base.curated_bucket.bucket_name,
+                "ATHENA_WORKGROUP": "ghn-analytics",
+            },
+        )
+        self._grant_athena_permissions(self.bronze_projector, base)
+
+        project_staging = tasks.LambdaInvoke(
+            self,
+            "ProjectRawToStaging",
+            lambda_function=self.bronze_projector,
+            payload_response_only=True,
+        )
         merge_events = self._athena_step(
             "MergeOrderEvents", _load_athena_sql("02_merge_order_events.sql")
         )
@@ -105,7 +129,7 @@ class AnalyticsStack(Stack):
             self,
             "LakehouseCurationStateMachine",
             definition_body=sfn.DefinitionBody.from_chainable(
-                merge_events.next(merge_orders).next(refresh_gold)
+                project_staging.next(merge_events).next(merge_orders).next(refresh_gold)
             ),
             timeout=Duration.minutes(30),
         )
@@ -185,43 +209,43 @@ class AnalyticsStack(Stack):
         )
 
     def _grant_athena_permissions(
-        self, state_machine: sfn.StateMachine, base: BaseStack
+        self, grantee: iam.IGrantable, base: BaseStack
     ) -> None:
-        """Grant S3, Glue Data Catalog, and Athena workgroup permissions to a state machine."""
-        base.curated_bucket.grant_read_write(state_machine)
-        base.athena_results_bucket.grant_read_write(state_machine)
-        base.raw_bucket.grant_read(state_machine)
-        state_machine.add_to_role_policy(
-            iam.PolicyStatement(
-                actions=[
-                    "glue:GetDatabase",
-                    "glue:GetDatabases",
-                    "glue:GetTable",
-                    "glue:GetTables",
-                    "glue:UpdateTable",
-                    "glue:GetPartition",
-                    "glue:GetPartitions",
-                    "glue:BatchCreatePartition",
-                ],
-                resources=[
-                    f"arn:aws:glue:{self.region}:{self.account}:catalog",
-                    f"arn:aws:glue:{self.region}:{self.account}:database/ghn_analytics",
-                    f"arn:aws:glue:{self.region}:{self.account}:database/bronze_staging",
-                    f"arn:aws:glue:{self.region}:{self.account}:table/ghn_analytics/*",
-                    f"arn:aws:glue:{self.region}:{self.account}:table/bronze_staging/*",
-                ],
-            )
+        """Grant S3, Glue Data Catalog, and Athena workgroup permissions."""
+        base.curated_bucket.grant_read_write(grantee)
+        base.athena_results_bucket.grant_read_write(grantee)
+        base.raw_bucket.grant_read(grantee)
+        iam.Grant.add_to_principal(
+            grantee=grantee,
+            actions=[
+                "glue:CreateDatabase",
+                "glue:GetDatabase",
+                "glue:GetDatabases",
+                "glue:CreateTable",
+                "glue:GetTable",
+                "glue:GetTables",
+                "glue:UpdateTable",
+                "glue:GetPartition",
+                "glue:GetPartitions",
+                "glue:BatchCreatePartition",
+            ],
+            resource_arns=[
+                f"arn:aws:glue:{self.region}:{self.account}:catalog",
+                f"arn:aws:glue:{self.region}:{self.account}:database/ghn_analytics",
+                f"arn:aws:glue:{self.region}:{self.account}:database/bronze_staging",
+                f"arn:aws:glue:{self.region}:{self.account}:table/ghn_analytics/*",
+                f"arn:aws:glue:{self.region}:{self.account}:table/bronze_staging/*",
+            ],
         )
-        state_machine.add_to_role_policy(
-            iam.PolicyStatement(
-                actions=[
-                    "athena:StartQueryExecution",
-                    "athena:StopQueryExecution",
-                    "athena:GetQueryExecution",
-                    "athena:GetQueryResults",
-                ],
-                resources=[
-                    f"arn:aws:athena:{self.region}:{self.account}:workgroup/ghn-analytics"
-                ],
-            )
+        iam.Grant.add_to_principal(
+            grantee=grantee,
+            actions=[
+                "athena:StartQueryExecution",
+                "athena:StopQueryExecution",
+                "athena:GetQueryExecution",
+                "athena:GetQueryResults",
+            ],
+            resource_arns=[
+                f"arn:aws:athena:{self.region}:{self.account}:workgroup/ghn-analytics"
+            ],
         )

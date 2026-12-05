@@ -44,30 +44,45 @@ def test_analytics_stack_synthesizes_athena_and_step_functions() -> None:
     from stacks.analytics_stack import AnalyticsStack
     from stacks.base_stack import BaseStack
 
-    app = App()
-    env = Environment(account="111111111111", region="ap-southeast-1")
-    base = BaseStack(app, "test-base", with_vpc=False, env=env)
-    analytics = AnalyticsStack(app, "test-analytics", base=base, env=env)
+    processor_dir = ROOT / "build" / "lambda-processor"
+    created_placeholder = False
+    if not processor_dir.is_dir():
+        processor_dir.mkdir(parents=True, exist_ok=True)
+        (processor_dir / "bronze_projector.py").write_text("", encoding="utf-8")
+        created_placeholder = True
 
-    template = Template.from_stack(analytics)
+    try:
+        app = App()
+        env = Environment(account="111111111111", region="ap-southeast-1")
+        base = BaseStack(app, "test-base", with_vpc=False, env=env)
+        analytics = AnalyticsStack(app, "test-analytics", base=base, env=env)
 
-    template.resource_count_is("AWS::Glue::Database", 2)
-    template.has_resource_properties(
-        "AWS::Athena::WorkGroup",
-        {
-            "Name": "ghn-analytics",
-            "WorkGroupConfiguration": {
-                "EngineVersion": {"SelectedEngineVersion": "Athena engine version 3"}
+        template = Template.from_stack(analytics)
+
+        template.resource_count_is("AWS::Glue::Database", 2)
+        template.has_resource_properties(
+            "AWS::Athena::WorkGroup",
+            {
+                "Name": "ghn-analytics",
+                "WorkGroupConfiguration": {
+                    "EngineVersion": {"SelectedEngineVersion": "Athena engine version 3"}
+                },
             },
-        },
-    )
-    template.resource_count_is("AWS::StepFunctions::StateMachine", 2)
-    template.resource_count_is("AWS::Events::Rule", 2)
-    template.has_resource_properties(
-        "AWS::Events::Rule",
-        {"ScheduleExpression": "cron(0 19 * * ? *)"},
-    )
-    template.has_resource_properties(
-        "AWS::Events::Rule",
-        {"ScheduleExpression": "cron(15 0-18,20-23 * * ? *)"},
-    )
+        )
+        template.has_resource_properties(
+            "AWS::Lambda::Function",
+            {"Handler": "bronze_projector.lambda_handler"},
+        )
+        template.resource_count_is("AWS::StepFunctions::StateMachine", 2)
+        template.resource_count_is("AWS::Events::Rule", 2)
+        template.has_resource_properties(
+            "AWS::Events::Rule",
+            {"ScheduleExpression": "cron(0 19 * * ? *)"},
+        )
+        template.has_resource_properties(
+            "AWS::Events::Rule",
+            {"ScheduleExpression": "cron(15 0-18,20-23 * * ? *)"},
+        )
+    finally:
+        if created_placeholder:
+            shutil.rmtree(processor_dir, ignore_errors=True)
