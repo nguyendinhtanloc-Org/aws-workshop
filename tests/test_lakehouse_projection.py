@@ -16,6 +16,7 @@ if str(ROOT / "scripts") not in sys.path:
 import init_lakehouse_local  # noqa: E402
 import redact_order  # noqa: E402
 import run_lakehouse_local  # noqa: E402
+import sync_dimensions  # noqa: E402
 from demo_lakehouse_dataset import build_demo_events  # noqa: E402
 from project_bronze_to_staging import project_record  # noqa: E402
 from run_lakehouse_local import TERMINAL_STATUS_SQL  # noqa: E402
@@ -200,6 +201,9 @@ def test_aws_and_local_ddl_column_parity() -> None:
         "ghn_analytics.order_events",
         "ghn_analytics.orders",
         "ghn_analytics.delivery_kpis",
+        "ghn_analytics.dim_shops",
+        "ghn_analytics.dim_provinces",
+        "ghn_analytics.dim_services",
     }
     assert aws_tables == local_tables
 
@@ -343,4 +347,46 @@ def test_multi_shop_and_route_fields_propagate_end_to_end() -> None:
         for d in added_paths:
             if d in sys.path:
                 sys.path.remove(d)
+
+
+def test_sync_dimensions_builds_idempotent_merges_and_includes_live_shop() -> None:
+    executed: list[str] = []
+
+    def fake_exec(sql: str) -> list[list[object]]:
+        executed.append(sql)
+        return []
+
+    counts = sync_dimensions.sync_all(
+        target="local",
+        live_ghn=False,
+        live_shop_id="199999",
+        executor=fake_exec,
+    )
+    assert counts["dim_shops"] == len(sync_dimensions.DEFAULT_SHOPS) + 1
+    assert counts["dim_provinces"] == len(sync_dimensions.DEFAULT_PROVINCES)
+    assert counts["dim_services"] == len(sync_dimensions.DEFAULT_SERVICES)
+    assert len(executed) == 3
+    assert "MERGE INTO iceberg.ghn_analytics.dim_shops" in executed[0]
+    assert "'199999'" in executed[0]
+    assert "TRUE" in executed[0]
+    assert "MERGE INTO iceberg.ghn_analytics.dim_provinces" in executed[1]
+    assert "MERGE INTO iceberg.ghn_analytics.dim_services" in executed[2]
+
+    athena_sql: list[str] = []
+    sync_dimensions.sync_all(
+        target="athena",
+        live_ghn=False,
+        live_shop_id="",
+        executor=lambda s: (athena_sql.append(s), [])[1],
+    )
+    assert "MERGE INTO ghn_analytics.dim_shops" in athena_sql[0]
+    assert "iceberg." not in athena_sql[0]
+
+
+def test_sync_dimensions_province_region_classification() -> None:
+    assert sync_dimensions.classify_region(201, "Hà Nội", 1) == "North"
+    assert sync_dimensions.classify_region(203, "Đà Nẵng", 2) == "Central"
+    assert sync_dimensions.classify_region(202, "Hồ Chí Minh", 3) == "South"
+    assert sync_dimensions.classify_region(999, "Quảng Ninh", None) == "North"
+    assert sync_dimensions.classify_region(998, "Thừa Thiên Huế", None) == "Central"
 

@@ -135,3 +135,46 @@ TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'
 );
+
+-- ----------------------------------------------------------------------------
+-- 4. Master Data Dimensions (Star Schema Enrichment - Zero PII)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS ghn_analytics.dim_shops (
+    shop_id VARCHAR,
+    shop_name VARCHAR,
+    category VARCHAR,
+    origin_province_id INT,
+    tier VARCHAR,
+    is_live_sandbox BOOLEAN,
+    updated_at TIMESTAMP(6) WITH TIME ZONE
+)
+LOCATION 's3://${CURATED_BUCKET}/iceberg/ghn_analytics/dim_shops/'
+TBLPROPERTIES (
+    'table_type' = 'ICEBERG',
+    'format' = 'PARQUET'
+);
+
+CREATE TABLE IF NOT EXISTS ghn_analytics.dim_provinces (
+    province_id INT,
+    province_name VARCHAR,
+    region VARCHAR,
+    updated_at TIMESTAMP(6) WITH TIME ZONE
+)
+LOCATION 's3://${CURATED_BUCKET}/iceberg/ghn_analytics/dim_provinces/'
+TBLPROPERTIES (
+    'table_type' = 'ICEBERG',
+    'format' = 'PARQUET'
+);
+
+CREATE TABLE IF NOT EXISTS ghn_analytics.dim_services (
+    service_type_id INT,
+    service_name VARCHAR,
+    sla_intra_region_hours DOUBLE,
+    sla_inter_region_hours DOUBLE,
+    updated_at TIMESTAMP(6) WITH TIME ZONE
+)
+LOCATION 's3://${CURATED_BUCKET}/iceberg/ghn_analytics/dim_services/'
+TBLPROPERTIES (
+    'table_type' = 'ICEBERG',
+    'format' = 'PARQUET'
+);

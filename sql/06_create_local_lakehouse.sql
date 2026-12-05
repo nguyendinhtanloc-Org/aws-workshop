@@ -89,3 +89,28 @@ CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.delivery_kpis (
     total_shipping_fee decimal(14, 2),
     aggregated_at timestamp(6) with time zone
 ) WITH (format = 'PARQUET', format_version = 2);
+
+CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.dim_shops (
+    shop_id varchar,
+    shop_name varchar,
+    category varchar,
+    origin_province_id integer,
+    tier varchar,
+    is_live_sandbox boolean,
+    updated_at timestamp(6) with time zone
+) WITH (format = 'PARQUET', format_version = 2);
+
+CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.dim_provinces (
+    province_id integer,
+    province_name varchar,
+    region varchar,
+    updated_at timestamp(6) with time zone
+) WITH (format = 'PARQUET', format_version = 2);
+
+CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.dim_services (
+    service_type_id integer,
+    service_name varchar,
+    sla_intra_region_hours double,
+    sla_inter_region_hours double,
+    updated_at timestamp(6) with time zone
+) WITH (format = 'PARQUET', format_version = 2);
