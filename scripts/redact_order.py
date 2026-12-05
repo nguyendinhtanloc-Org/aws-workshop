@@ -15,14 +15,21 @@ Environment:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if os.path.join(ROOT, "src") not in sys.path:
     sys.path.insert(0, os.path.join(ROOT, "src"))
+
+with contextlib.suppress(ImportError):
+    from dotenv import load_dotenv
+
+    load_dotenv(Path(ROOT) / ".env")
 
 from shared.trino_client import execute_sql  # noqa: E402
 
@@ -86,11 +93,22 @@ def redact_ddb(table: Any, item: dict[str, Any], now: str) -> str:
     return "redacted"
 
 
-def redact_iceberg(order_code: str, table: str, now: str, apply: bool) -> str:
+def redact_iceberg(
+    order_code: str,
+    table: str,
+    now: str,
+    apply: bool,
+    created_date: str | None = None,
+) -> str:
     """Redact the Iceberg row and report whether it was already redacted."""
+    date_clause = (
+        f" AND CAST(created_date AS varchar) = {sql_literal(created_date)}"
+        if created_date
+        else ""
+    )
     rows = execute_sql(
         f"SELECT is_redacted FROM {table} "
-        f"WHERE order_code = {sql_literal(order_code)} LIMIT 1"
+        f"WHERE order_code = {sql_literal(order_code)}{date_clause} LIMIT 1"
     )
     if not rows:
         return "not-found"
@@ -105,17 +123,25 @@ SET to_name = {sql_literal(REDACTED)},
     to_address = {sql_literal(REDACTED)},
     is_redacted = true,
     redacted_at = from_iso8601_timestamp({sql_literal(now)})
-WHERE order_code = {sql_literal(order_code)}
+WHERE order_code = {sql_literal(order_code)}{date_clause}
   AND (is_redacted IS NULL OR is_redacted = false)"""
     )
     return "redacted"
+
+
+def _default_orders_table() -> str:
+    if os.environ.get("ORDERS_TABLE_NAME"):
+        return os.environ["ORDERS_TABLE_NAME"]
+    if os.environ.get("LOCALSTACK_ENDPOINT"):
+        return os.environ.get("LOCAL_ORDERS_TABLE_NAME", "ghn-analytics-local-orders")
+    return "ghn-analytics-dev-orders"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("order_code")
     parser.add_argument("--created-date", help="YYYY-MM-DD; required when multiple DDB rows match")
-    parser.add_argument("--table", default=os.environ.get("ORDERS_TABLE_NAME", "ghn-analytics-dev-orders"))
+    parser.add_argument("--table", default=_default_orders_table())
     parser.add_argument(
         "--iceberg-table",
         default=os.environ.get("ICEBERG_ORDERS_TABLE", "iceberg.ghn_analytics.orders"),
@@ -147,13 +173,17 @@ def main() -> int:
     created_date = str(item["sk"])
     now = datetime.now(UTC).isoformat()
     print(f"[{'APPLY' if args.apply else 'DRY-RUN'}] order={args.order_code} created_date={created_date}")
+    if not item.get("is_terminal"):
+        print("[WARN] order is not yet in a terminal state; redacting will fence further updates")
     print("[INFO] fields: to_name, to_phone, to_address -> REDACTED; is_redacted -> true")
     if not args.apply:
         print("[INFO] no changes made; pass --apply after approval")
         return 0
 
     ddb_result = redact_ddb(ddb_table, item, now)
-    iceberg_result = redact_iceberg(args.order_code, iceberg_table, now, apply=True)
+    iceberg_result = redact_iceberg(
+        args.order_code, iceberg_table, now, apply=True, created_date=created_date
+    )
     if iceberg_result == "not-found":
         print(f"[FAIL] Iceberg order not found for {args.order_code}")
         return 1
