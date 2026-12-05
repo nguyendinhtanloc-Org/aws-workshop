@@ -19,6 +19,7 @@ STAGING_COLUMNS = (
     "event_id",
     "order_code",
     "client_order_code",
+    "shop_id",
     "status",
     "event_type",
     "source",
@@ -35,8 +36,11 @@ STAGING_COLUMNS = (
     "to_name",
     "to_phone",
     "to_address",
+    "from_province_id",
     "to_province_id",
     "to_district_id",
+    "service_type_id",
+    "payment_type_id",
     "raw_uri",
     "raw_sha256",
     "ingest_time",
@@ -95,13 +99,14 @@ def _ensure_staging_table(athena: Any, curated_bucket: str, workgroup: str) -> N
     ddl = f"""
     CREATE TABLE IF NOT EXISTS bronze_staging.normalized_orders (
         event_id STRING, order_code STRING, client_order_code STRING,
-        status STRING, event_type STRING, source STRING,
+        shop_id STRING, status STRING, event_type STRING, source STRING,
         created_at TIMESTAMP, updated_at TIMESTAMP, delivered_at TIMESTAMP,
         created_date DATE, delivery_attempt INT, phase_rank INT,
         weight DECIMAL(12, 2), shipping_fee DECIMAL(12, 2), cod_amount DECIMAL(12, 2),
         lead_time_hours DECIMAL(8, 2),
         to_name STRING, to_phone STRING, to_address STRING,
-        to_province_id INT, to_district_id INT,
+        from_province_id INT, to_province_id INT, to_district_id INT,
+        service_type_id INT, payment_type_id INT,
         raw_uri STRING, raw_sha256 STRING, ingest_time TIMESTAMP
     )
     LOCATION 's3://{curated_bucket}/iceberg/bronze_staging/normalized_orders/'
@@ -141,10 +146,14 @@ def build_staging_values_sql(
     delivered_iso = delivered_dt.isoformat() if delivered_dt else None
     created_date = created_iso[:10] if created_iso else None
 
+    raw_shop_id = order.get("shop_id")
+    shop_id = str(raw_shop_id).strip() if raw_shop_id not in (None, "") else None
+
     values = [
         _sql_literal(event_id),
         _sql_literal(code),
         _sql_literal(order.get("client_order_code")),
+        _sql_literal(shop_id),
         _sql_literal(status),
         _sql_literal(order.get("event_type")),
         _sql_literal(source),
@@ -161,8 +170,11 @@ def build_staging_values_sql(
         _sql_literal(order.get("to_name")),
         _sql_literal(order.get("to_phone")),
         _sql_literal(order.get("to_address")),
+        _sql_literal(_to_int(order.get("from_province_id"))),
         _sql_literal(_to_int(order.get("to_province_id"))),
         _sql_literal(_to_int(order.get("to_district_id"))),
+        _sql_literal(_to_int(order.get("service_type_id"))),
+        _sql_literal(_to_int(order.get("payment_type_id"))),
         _sql_literal(raw_uri),
         _sql_literal(raw_sha),
         f"from_iso8601_timestamp({_sql_literal(ingest_dt.isoformat())})",

@@ -12,6 +12,7 @@ FIELD_MAP = {
 PASSTHROUGH_FIELDS = (
     "order_code",
     "client_order_code",
+    "shop_id",
     "status",
     "weight",
     "cod_amount",
@@ -23,6 +24,7 @@ PASSTHROUGH_FIELDS = (
     "height",
     "service_type_id",
     "payment_type_id",
+    "from_province_id",
     "to_name",
     "to_phone",
     "to_address",

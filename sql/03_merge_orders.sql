@@ -8,6 +8,7 @@ USING (
     SELECT 
         order_code,
         client_order_code,
+        shop_id,
         status,
         is_terminal,
         delivery_attempt,
@@ -23,8 +24,11 @@ USING (
         to_name,
         to_phone,
         to_address,
+        from_province_id,
         to_province_id,
-        to_district_id
+        to_district_id,
+        service_type_id,
+        payment_type_id
     FROM (
         SELECT enriched.*,
             ROW_NUMBER() OVER (
@@ -60,6 +64,7 @@ WHEN MATCHED AND (
     )
 ) THEN
     UPDATE SET 
+        shop_id = COALESCE(source.shop_id, target.shop_id),
         status = source.status,
         is_terminal = source.is_terminal,
         delivery_attempt = source.delivery_attempt,
@@ -73,22 +78,27 @@ WHEN MATCHED AND (
         to_name = CASE WHEN target.is_redacted THEN target.to_name ELSE COALESCE(source.to_name, target.to_name) END,
         to_phone = CASE WHEN target.is_redacted THEN target.to_phone ELSE COALESCE(source.to_phone, target.to_phone) END,
         to_address = CASE WHEN target.is_redacted THEN target.to_address ELSE COALESCE(source.to_address, target.to_address) END,
+        from_province_id = COALESCE(source.from_province_id, target.from_province_id),
         to_province_id = COALESCE(source.to_province_id, target.to_province_id),
         to_district_id = COALESCE(source.to_district_id, target.to_district_id),
+        service_type_id = COALESCE(source.service_type_id, target.service_type_id),
+        payment_type_id = COALESCE(source.payment_type_id, target.payment_type_id),
         ingested_at = current_timestamp
 WHEN NOT MATCHED THEN
     INSERT (
-        order_code, client_order_code, status, is_terminal, 
+        order_code, client_order_code, shop_id, status, is_terminal, 
         delivery_attempt, phase_rank, created_at, created_date, 
         updated_at, delivered_at, weight, shipping_fee, 
         cod_amount, lead_time_hours, to_name, to_phone, 
-        to_address, to_province_id, to_district_id, is_redacted, redacted_at, ingested_at
+        to_address, from_province_id, to_province_id, to_district_id,
+        service_type_id, payment_type_id, is_redacted, redacted_at, ingested_at
     )
     VALUES (
-        source.order_code, source.client_order_code, source.status, source.is_terminal, 
+        source.order_code, source.client_order_code, source.shop_id, source.status, source.is_terminal, 
         source.delivery_attempt, source.phase_rank, source.created_at, source.created_date, 
         source.updated_at, source.delivered_at, source.weight, source.shipping_fee, 
         source.cod_amount, source.lead_time_hours, source.to_name, source.to_phone, 
-        source.to_address, source.to_province_id, source.to_district_id, false, NULL, current_timestamp
+        source.to_address, source.from_province_id, source.to_province_id, source.to_district_id,
+        source.service_type_id, source.payment_type_id, false, NULL, current_timestamp
     );
 

@@ -8,6 +8,7 @@ CREATE OR REPLACE VIEW ghn_analytics.orders_masked AS
 SELECT
     order_code,
     client_order_code,
+    shop_id,
     status,
     is_terminal,
     delivery_attempt,
@@ -35,7 +36,10 @@ SELECT
             SUBSTR(TRIM(to_phone), LENGTH(TRIM(to_phone)) - 1, 2)
         )
     END AS to_phone_masked,
+    from_province_id,
     to_province_id,
     to_district_id,
+    service_type_id,
+    payment_type_id,
     ingested_at
 FROM ghn_analytics.orders;

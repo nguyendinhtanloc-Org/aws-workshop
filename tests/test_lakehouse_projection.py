@@ -124,6 +124,8 @@ def test_init_lakehouse_evolves_missing_orders_redaction_columns() -> None:
 
     def fake_execute(sql: str) -> list[list[str]]:
         executed.append(sql)
+        if sql == "DESCRIBE iceberg.bronze_staging.normalized_orders":
+            return [["event_id"], ["order_code"]]
         if sql == "DESCRIBE iceberg.ghn_analytics.delivery_kpis":
             return [["created_date"], ["total_orders"]]
         if sql == "DESCRIBE iceberg.ghn_analytics.orders":
@@ -137,6 +139,9 @@ def test_init_lakehouse_evolves_missing_orders_redaction_columns() -> None:
 
     assert any("ALTER TABLE iceberg.ghn_analytics.orders ADD COLUMN is_redacted boolean" in s for s in executed)
     assert any("ALTER TABLE iceberg.ghn_analytics.orders ADD COLUMN redacted_at timestamp(6) with time zone" in s for s in executed)
+    for table in ("iceberg.bronze_staging.normalized_orders", "iceberg.ghn_analytics.orders"):
+        for col in ("shop_id varchar", "from_province_id integer", "service_type_id integer", "payment_type_id integer"):
+            assert any(f"ALTER TABLE {table} ADD COLUMN {col}" in s for s in executed)
 
 
 def test_redact_iceberg_filters_by_created_date_and_is_idempotent() -> None:
@@ -244,4 +249,98 @@ def test_masked_view_handles_empty_strings_and_variable_phone_lengths() -> None:
     assert "TRIM(to_name) = ''" in masked_sql
     assert "TRIM(to_phone) = ''" in masked_sql
     assert "LENGTH(TRIM(to_phone)) - 1" in masked_sql
+    for col in ("shop_id", "from_province_id", "service_type_id", "payment_type_id"):
+        assert col in masked_sql
+
+
+def test_multi_shop_and_route_fields_propagate_end_to_end() -> None:
+    import importlib.util
+
+    ingestor_dir = str(ROOT / "src" / "lambda" / "ingestor")
+    proc_dir = str(ROOT / "src" / "lambda" / "processor")
+    added_paths: list[str] = []
+    for d in (ingestor_dir, proc_dir):
+        if d not in sys.path:
+            sys.path.append(d)
+            added_paths.append(d)
+    try:
+        wh_spec = importlib.util.spec_from_file_location(
+            "_test_webhook_handler",
+            ROOT / "src" / "lambda" / "ingestor" / "webhook_handler.py",
+        )
+        assert wh_spec is not None and wh_spec.loader is not None
+        wh_mod = importlib.util.module_from_spec(wh_spec)
+        wh_spec.loader.exec_module(wh_mod)
+
+        tf_spec = importlib.util.spec_from_file_location(
+            "_test_transformer",
+            ROOT / "src" / "lambda" / "processor" / "transformer.py",
+        )
+        assert tf_spec is not None and tf_spec.loader is not None
+        tf_mod = importlib.util.module_from_spec(tf_spec)
+        tf_spec.loader.exec_module(tf_mod)
+
+        bp_spec = importlib.util.spec_from_file_location(
+            "_test_bronze_projector_ms",
+            ROOT / "src" / "lambda" / "processor" / "bronze_projector.py",
+        )
+        assert bp_spec is not None and bp_spec.loader is not None
+        bp_mod = importlib.util.module_from_spec(bp_spec)
+        bp_spec.loader.exec_module(bp_mod)
+
+        normalized = wh_mod.parse_webhook_payload(
+            {
+                "OrderCode": "ORD-SHOP-01",
+                "ShopID": "SHOP-HCM-01",
+                "Status": "delivered",
+                "CreatedDate": "2026-12-01T08:00:00Z",
+                "Time": "2026-12-01T14:00:00Z",
+                "FinishDate": "2026-12-01T14:00:00Z",
+                "FromProvinceID": 202,
+                "ToProvinceID": 201,
+                "ToDistrictID": 1442,
+                "ServiceTypeID": 2,
+                "PaymentTypeID": 1,
+                "Weight": 800,
+                "TotalFee": 32000,
+                "CODAmount": 450000,
+            }
+        )
+        assert normalized["shop_id"] == "SHOP-HCM-01"
+        assert normalized["from_province_id"] == 202
+        assert normalized["to_province_id"] == 201
+        assert normalized["service_type_id"] == 2
+        assert normalized["payment_type_id"] == 1
+
+        ddb_item = tf_mod.transform_order(normalized)
+        assert ddb_item["shop_id"] == "SHOP-HCM-01"
+        assert ddb_item["from_province_id"] == Decimal("202")
+        assert ddb_item["service_type_id"] == Decimal("2")
+        assert ddb_item["payment_type_id"] == Decimal("1")
+
+        staged = project_record(
+            normalized,
+            event_id="evt-ms-1",
+            source="ghn_webhook",
+            ingest_time="2026-12-01T14:01:00Z",
+            raw_uri="s3://ghn-analytics-bronze/raw/evt-ms-1.json",
+            raw_sha256="deadbeef",
+        )
+        assert staged["shop_id"] == "SHOP-HCM-01"
+        assert staged["from_province_id"] == 202
+        assert staged["service_type_id"] == 2
+        assert staged["payment_type_id"] == 1
+
+        sql_tuple = bp_mod.build_staging_values_sql(
+            normalized,
+            raw_uri="s3://raw/evt-ms-1.json",
+            raw_bytes=b"{}",
+            source="ghn_webhook",
+            ingested_at="2026-12-01T14:01:00Z",
+        )
+        assert "'SHOP-HCM-01'" in sql_tuple
+    finally:
+        for d in added_paths:
+            if d in sys.path:
+                sys.path.remove(d)
 

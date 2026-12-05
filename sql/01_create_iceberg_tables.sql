@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS bronze_staging.normalized_orders (
     event_id VARCHAR,
     order_code VARCHAR,
     client_order_code VARCHAR,
+    shop_id VARCHAR,
     status VARCHAR,
     event_type VARCHAR,
     source VARCHAR,
@@ -35,8 +36,11 @@ CREATE TABLE IF NOT EXISTS bronze_staging.normalized_orders (
     to_name VARCHAR,
     to_phone VARCHAR,
     to_address VARCHAR,
+    from_province_id INT,
     to_province_id INT,
     to_district_id INT,
+    service_type_id INT,
+    payment_type_id INT,
     raw_uri VARCHAR,
     raw_sha256 VARCHAR,
     ingest_time TIMESTAMP(6) WITH TIME ZONE
@@ -73,6 +77,7 @@ TBLPROPERTIES (
 CREATE TABLE IF NOT EXISTS ghn_analytics.orders (
     order_code VARCHAR,
     client_order_code VARCHAR,
+    shop_id VARCHAR,
     status VARCHAR,
     is_terminal BOOLEAN,
     delivery_attempt INT,
@@ -90,8 +95,11 @@ CREATE TABLE IF NOT EXISTS ghn_analytics.orders (
     to_address VARCHAR,
     is_redacted BOOLEAN,
     redacted_at TIMESTAMP(6) WITH TIME ZONE,
+    from_province_id INT,
     to_province_id INT,
     to_district_id INT,
+    service_type_id INT,
+    payment_type_id INT,
     ingested_at TIMESTAMP(6) WITH TIME ZONE
 )
 PARTITIONED BY (created_date, bucket(16, order_code))

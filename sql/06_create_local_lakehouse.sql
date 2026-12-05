@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS iceberg.bronze_staging.normalized_orders (
     event_id varchar,
     order_code varchar,
     client_order_code varchar,
+    shop_id varchar,
     status varchar,
     event_type varchar,
     source varchar,
@@ -22,8 +23,11 @@ CREATE TABLE IF NOT EXISTS iceberg.bronze_staging.normalized_orders (
     to_name varchar,
     to_phone varchar,
     to_address varchar,
+    from_province_id integer,
     to_province_id integer,
     to_district_id integer,
+    service_type_id integer,
+    payment_type_id integer,
     raw_uri varchar,
     raw_sha256 varchar,
     ingest_time timestamp(6) with time zone
@@ -43,6 +47,7 @@ CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.order_events (
 CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.orders (
     order_code varchar,
     client_order_code varchar,
+    shop_id varchar,
     status varchar,
     is_terminal boolean,
     delivery_attempt integer,
@@ -60,8 +65,11 @@ CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.orders (
     to_address varchar,
     is_redacted boolean,
     redacted_at timestamp(6) with time zone,
+    from_province_id integer,
     to_province_id integer,
     to_district_id integer,
+    service_type_id integer,
+    payment_type_id integer,
     ingested_at timestamp(6) with time zone
 ) WITH (format = 'PARQUET', format_version = 2);
 

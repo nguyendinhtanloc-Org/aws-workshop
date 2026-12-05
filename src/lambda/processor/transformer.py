@@ -109,6 +109,8 @@ NUMERIC_FIELDS = (
     "from_district_id",
     "to_province_id",
     "to_district_id",
+    "service_type_id",
+    "payment_type_id",
 )
 
 
@@ -202,6 +204,7 @@ def transform_order(order: dict[str, Any]) -> dict[str, Any]:
         "sk": f"{created_at:%Y-%m-%d}",
         "order_code": order["order_code"],
         "order_id": order.get("order_id"),
+        "shop_id": str(order["shop_id"]).strip() if order.get("shop_id") not in (None, "") else None,
         "status": norm_status,
         "raw_status": raw_status,
         "is_terminal": is_terminal,
