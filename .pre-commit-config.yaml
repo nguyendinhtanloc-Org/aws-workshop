@@ -22,8 +22,25 @@ repos:
     rev: v1.15.0
     hooks:
       - id: mypy
-        files: ^(src|cdk|tests)/
-        additional_dependencies: [types-boto3, boto3-stubs]
+        name: mypy (ingestor)
+        pass_filenames: false
+        entry: env MYPYPATH=src/lambda/ingestor mypy src/lambda/ingestor --exclude tests
+        additional_dependencies: [types-requests, boto3-stubs]
+      - id: mypy
+        name: mypy (processor)
+        pass_filenames: false
+        entry: env MYPYPATH=src/lambda/processor mypy src/lambda/processor --exclude tests
+        additional_dependencies: [boto3-stubs]
+      - id: mypy
+        name: mypy (glue)
+        pass_filenames: false
+        entry: env MYPYPATH=src/glue mypy src/glue/lib
+        additional_dependencies: [boto3-stubs]
+      - id: mypy
+        name: mypy (cdk)
+        pass_filenames: false
+        entry: env MYPYPATH=cdk mypy cdk
+        additional_dependencies: [aws-cdk-lib==2.174.0, constructs==10.4.2]
 
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.24.2
