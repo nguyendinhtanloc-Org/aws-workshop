@@ -203,6 +203,7 @@ def transform_order(order: dict[str, Any]) -> dict[str, Any]:
         "order_code": order["order_code"],
         "order_id": order.get("order_id"),
         "status": norm_status,
+        "raw_status": raw_status,
         "is_terminal": is_terminal,
         "delivery_attempt": delivery_attempt,
         "phase_rank": phase_rank,
