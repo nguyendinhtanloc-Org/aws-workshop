@@ -54,6 +54,24 @@ STATUS_FLOWS = {
 }
 
 PROVINCES = ["Hồ Chí Minh", "Hà Nội", "Đà Nẵng", "Bình Dương", "Đồng Nai", "Cần Thơ"]
+PROVINCE_ID_BY_NAME: dict[str, int] = {
+    "Hồ Chí Minh": 202,
+    "Hà Nội": 201,
+    "Đà Nẵng": 203,
+    "Bình Dương": 205,
+    "Đồng Nai": 204,
+    "Cần Thơ": 220,
+}
+MULTI_SHOP_PROFILES: tuple[tuple[str, int], ...] = (
+    ("SHOP-HCM-FASHION", 202),
+    ("SHOP-HN-TECH", 201),
+    ("SHOP-HCM-BEAUTY", 202),
+    ("SHOP-DN-HOME", 203),
+    ("SHOP-BD-SPORTS", 205),
+    ("SHOP-HN-BOOKS", 201),
+    ("SHOP-CT-FOOD", 220),
+    ("SHOP-HCM-BABY", 202),
+)
 
 
 def compute_hmac(body: bytes, secret: str) -> str:
@@ -66,6 +84,9 @@ def generate_order_history(
     flow_type: str = "happy_path",
     base_time: datetime | None = None,
     inject_clock_skew: bool = False,
+    shop_id: str | None = None,
+    from_province_id: int | None = None,
+    service_type_id: int | None = None,
 ) -> list[dict[str, Any]]:
     """Generate a sequence of webhook events for an order following a flow."""
     if base_time is None:
@@ -77,6 +98,17 @@ def generate_order_history(
     history_logs = []
 
     province = random.choice(PROVINCES)
+    to_province_id = PROVINCE_ID_BY_NAME[province]
+    resolved_shop = shop_id
+    resolved_from_prov = from_province_id
+    if resolved_shop is None:
+        resolved_shop, default_origin = random.choice(MULTI_SHOP_PROFILES)
+        if resolved_from_prov is None:
+            resolved_from_prov = default_origin
+    elif resolved_from_prov is None:
+        resolved_from_prov = 202
+    resolved_service = service_type_id if service_type_id is not None else random.choice([1, 2, 5])
+    payment_type_id = random.choice([1, 2])
     phone_suffix = f"{random.randint(10000000, 99999999):08d}"
     phone = f"09{phone_suffix}"
     total_fee = random.choice([25000, 32000, 45000, 55000])
@@ -101,12 +133,17 @@ def generate_order_history(
 
         event = {
             "OrderCode": order_code,
+            "ShopID": resolved_shop,
             "Status": status,
             "CreatedDate": base_time.isoformat(),
             "Time": event_time.isoformat(),
             "Type": "switch_status" if idx > 0 else "create",
             "TotalFee": total_fee,
             "CODAmount": cod_amount,
+            "ServiceTypeID": resolved_service,
+            "PaymentTypeID": payment_type_id,
+            "FromProvinceID": resolved_from_prov,
+            "ToProvinceID": to_province_id,
             "ToName": f"Khách hàng {order_code[-4:]}",
             "ToPhone": phone,
             "ToAddress": f"Số {random.randint(1, 200)} Đường Giải Phóng",
@@ -203,8 +240,15 @@ def main() -> None:
     send_parser = subparsers.add_parser("send", help="Send simulated webhook requests")
     send_parser.add_argument("--url", required=True, help="Target webhook endpoint URL")
     send_parser.add_argument("--secret", default="ghn-webhook-test-secret")
-    send_parser.add_argument("--code", default="GHN999001", help="Order code")
+    send_parser.add_argument("--code", default="GHN999001", help="Order code (or prefix when --count > 1)")
     send_parser.add_argument("--flow", default="retry_delivery", choices=list(STATUS_FLOWS.keys()))
+    send_parser.add_argument("--shop-id", default=None, help="Explicit ShopID to attach to events")
+    send_parser.add_argument(
+        "--multi-shop",
+        action="store_true",
+        help="Distribute orders across the 8 curated shops with realistic origin provinces",
+    )
+    send_parser.add_argument("--count", type=int, default=1, help="Number of orders to send (default: 1)")
     send_parser.add_argument("--corrupt-sig", action="store_true", help="Send bad signature")
     send_parser.add_argument("--chaos-out-of-order", action="store_true", help="Send late stale event")
 
@@ -216,22 +260,36 @@ def main() -> None:
         res = generate_10k_sample_dataset(args.output)
         print(f"Done! Stats: {res}")
     elif args.command == "send":
-        events = generate_order_history(args.code, flow_type=args.flow)
-        if args.chaos_out_of_order and len(events) >= 2:
-            # Swap last two events to simulate out-of-order delivery
-            print("Injecting Chaos: Swapping terminal event with prior state...")
-            events[-1], events[-2] = events[-2], events[-1]
-
-        for idx, ev in enumerate(events, 1):
-            print(f"[{idx}/{len(events)}] Sending {ev['OrderCode']} -> {ev['Status']} ({ev['Type']})...")
-            code, resp = send_webhook(
-                args.url,
-                ev,
-                secret=args.secret,
-                corrupt_signature=args.corrupt_sig,
+        for order_idx in range(1, max(1, args.count) + 1):
+            order_code = args.code if args.count == 1 else f"{args.code}-{order_idx:03d}"
+            shop_id = args.shop_id
+            from_prov = None
+            if args.multi_shop and shop_id is None:
+                shop_id, from_prov = MULTI_SHOP_PROFILES[(order_idx - 1) % len(MULTI_SHOP_PROFILES)]
+            events = generate_order_history(
+                order_code,
+                flow_type=args.flow,
+                shop_id=shop_id,
+                from_province_id=from_prov,
             )
-            print(f"  Response ({code}): {resp}")
-            time.sleep(0.1)
+            if args.chaos_out_of_order and len(events) >= 2:
+                # Swap last two events to simulate out-of-order delivery
+                print("Injecting Chaos: Swapping terminal event with prior state...")
+                events[-1], events[-2] = events[-2], events[-1]
+
+            for idx, ev in enumerate(events, 1):
+                print(
+                    f"[{idx}/{len(events)}] Sending {ev['OrderCode']} "
+                    f"(shop={ev['ShopID']}) -> {ev['Status']} ({ev['Type']})..."
+                )
+                code, resp = send_webhook(
+                    args.url,
+                    ev,
+                    secret=args.secret,
+                    corrupt_signature=args.corrupt_sig,
+                )
+                print(f"  Response ({code}): {resp}")
+                time.sleep(0.1)
     else:
         parser.print_help()
 

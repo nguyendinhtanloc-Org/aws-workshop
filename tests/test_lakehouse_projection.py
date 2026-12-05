@@ -13,9 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
+import generate_realistic_dataset  # noqa: E402
 import init_lakehouse_local  # noqa: E402
 import redact_order  # noqa: E402
 import run_lakehouse_local  # noqa: E402
+import simulate_webhook  # noqa: E402
 import sync_dimensions  # noqa: E402
 from demo_lakehouse_dataset import build_demo_events  # noqa: E402
 from project_bronze_to_staging import project_record  # noqa: E402
@@ -407,4 +409,44 @@ def test_gold_mart_sql_has_sla_metrics_zero_pii_and_valid_date_filter() -> None:
         where_pos = sql.index("WHERE o.created_date = DATE '2026-12-01'")
         last_join_pos = sql.rindex("LEFT JOIN")
         assert where_pos > last_join_pos
+
+
+def test_realistic_dataset_generator_seasonality_and_determinism() -> None:
+    import random
+    from datetime import date
+
+    # 11/11 double-day sale spike > weekend > normal weekday
+    assert generate_realistic_dataset.day_volume_multiplier(date(2026, 11, 11)) >= 2.0
+    assert generate_realistic_dataset.day_volume_multiplier(date(2026, 11, 14)) > 1.0  # Saturday
+    assert generate_realistic_dataset.day_volume_multiplier(date(2026, 11, 26)) > 1.0  # Payday
+
+    c1, r1 = generate_realistic_dataset.generate_day_staging_rows(
+        date(2026, 11, 11), base_orders=40, rng=random.Random(42), is_recent_day=False
+    )
+    c2, r2 = generate_realistic_dataset.generate_day_staging_rows(
+        date(2026, 11, 11), base_orders=40, rng=random.Random(42), is_recent_day=False
+    )
+    assert c1 == c2 >= 80
+    assert len(r1) == len(r2) > c1
+    assert {r["shop_id"] for r in r1}.issubset({s["shop_id"] for s in generate_realistic_dataset.SHOP_PROFILES})
+    assert len({r["shop_id"] for r in r1}) >= 6
+    tuple_sql = generate_realistic_dataset._row_to_sql_tuple(r1[0])
+    assert "DATE '2026-11-11'" in tuple_sql
+
+
+def test_simulate_webhook_emits_multi_shop_and_route_fields() -> None:
+    events = simulate_webhook.generate_order_history(
+        "SIM-MS-001",
+        flow_type="happy_path",
+        shop_id="SHOP-HN-TECH",
+        from_province_id=201,
+        service_type_id=1,
+    )
+    assert len(events) == 5
+    for ev in events:
+        assert ev["ShopID"] == "SHOP-HN-TECH"
+        assert ev["FromProvinceID"] == 201
+        assert ev["ServiceTypeID"] == 1
+        assert ev["ToProvinceID"] in simulate_webhook.PROVINCE_ID_BY_NAME.values()
+        assert ev["PaymentTypeID"] in (1, 2)
 
