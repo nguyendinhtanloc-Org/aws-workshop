@@ -98,6 +98,8 @@ def test_quicksight_kpi_sql_only_uses_gold_and_masked_views() -> None:
         line for line in raw_sql.splitlines() if not line.strip().startswith("--")
     )
     assert "delivery_kpis" in code_only
+    assert "shop_daily_kpis" in code_only
+    assert "route_kpis" in code_only
     assert "orders_masked" in code_only
     # Must never query unmasked silver orders table or raw PII columns.
     assert not re.search(r"ghn_analytics\.orders\b(?!_masked)", code_only)

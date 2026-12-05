@@ -99,6 +99,9 @@ SECTION_HEADERS: dict[str, list[str]] = {
     "KPI-2": ["Date", "Returned", "Failed", "Mature Cohort", "Return Rate (%)"],
     "KPI-3": ["Date", "Delivered Orders", "Avg Lead Time (h)"],
     "KPI-4": ["Date", "Province ID", "Orders", "Delivered", "Returned", "Shipping Fee (VND)", "COD (VND)", "Avg Lead Time (h)"],
+    "KPI-5": ["Shop ID", "Shop Name", "Category", "Orders", "FADR (%)", "Return Rate (%)", "SLA (%)", "COD (VND)", "Shipping Fee (VND)"],
+    "KPI-6": ["Origin", "Origin Region", "Destination", "Dest Region", "Inter-Region", "Orders", "Avg Lead Time (h)", "SLA (%)", "Return Rate (%)"],
+    "KPI-7": ["Service ID", "Service Name", "Inter-Region", "Orders", "Avg Lead Time (h)", "SLA (%)", "Shipping Fee (VND)"],
     "PRIVACY-CHECK": ["Order Code", "Date", "Status", "Attempt", "Province ID", "Recipient (Masked)", "Phone (Masked)", "Shipping Fee", "COD"],
 }
 
@@ -109,15 +112,18 @@ def _export_html_dashboard(out_path: Path, results: list[tuple[str, list[list[An
     kpi1 = by_key.get("KPI-1", [])
     kpi2 = by_key.get("KPI-2", [])
     kpi3 = by_key.get("KPI-3", [])
+    kpi5 = by_key.get("KPI-5", [])
 
     total_orders = sum(int(r[1] or 0) for r in kpi1)
     fadr_vals = [float(r[5]) for r in kpi1 if r[5] is not None]
     rr_vals = [float(r[4]) for r in kpi2 if r[4] is not None]
     lt_vals = [float(r[2]) for r in kpi3 if r[2] is not None]
+    sla_vals = [float(r[6]) for r in kpi5 if len(r) > 6 and r[6] is not None]
 
     avg_fadr = f"{sum(fadr_vals) / len(fadr_vals):.2f}%" if fadr_vals else "N/A"
     avg_rr = f"{sum(rr_vals) / len(rr_vals):.2f}%" if rr_vals else "N/A"
     avg_lt = f"{sum(lt_vals) / len(lt_vals):.2f} h" if lt_vals else "N/A"
+    avg_sla = f"{sum(sla_vals) / len(sla_vals):.2f}%" if sla_vals else "N/A"
 
     tables_html: list[str] = []
     for label, rows in results:
@@ -143,7 +149,7 @@ def _export_html_dashboard(out_path: Path, results: list[tuple[str, list[list[An
   body {{ font-family: system-ui, -apple-system, sans-serif; margin: 24px; color: #1f2937; background: #f8fafc; }}
   h1 {{ margin: 0 0 4px; color: #0f172a; }}
   .sub {{ color: #475569; font-size: 13px; margin-bottom: 20px; }}
-  .cards {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 24px; }}
+  .cards {{ display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 24px; }}
   .card {{ background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; }}
   .card .k {{ font-size: 12px; color: #64748b; text-transform: uppercase; letter-spacing: .04em; }}
   .card .v {{ font-size: 26px; font-weight: 700; color: #0f172a; margin-top: 6px; }}
@@ -157,12 +163,13 @@ def _export_html_dashboard(out_path: Path, results: list[tuple[str, list[list[An
 </head>
 <body>
   <h1>GHN Logistics Operations BI Dashboard</h1>
-  <div class="sub">Source: iceberg.ghn_analytics.delivery_kpis &amp; iceberg.ghn_analytics.orders_masked (Zero Raw PII — Law 91/2025/QH15) &bull; Generated {generated}</div>
+  <div class="sub">Source: iceberg.ghn_analytics.delivery_kpis, shop_daily_kpis, route_kpis &amp; orders_masked (Zero Raw PII — Law 91/2025/QH15) &bull; Generated {generated}</div>
   <div class="cards">
-    <div class="card"><div class="k">Total Orders</div><div class="v">{total_orders}</div></div>
+    <div class="card"><div class="k">Total Orders</div><div class="v">{total_orders:,}</div></div>
     <div class="card"><div class="k">Avg FADR</div><div class="v">{avg_fadr}</div></div>
     <div class="card"><div class="k">Avg Return Rate</div><div class="v">{avg_rr}</div></div>
     <div class="card"><div class="k">Avg Lead Time</div><div class="v">{avg_lt}</div></div>
+    <div class="card"><div class="k">Avg SLA Compliance</div><div class="v">{avg_sla}</div></div>
   </div>
   {''.join(tables_html)}
 </body>
@@ -202,33 +209,35 @@ def main() -> int:
             print(f"    {row}")
 
         if label.startswith("KPI-1:") and rows:
-            for row in rows:
-                fadr = row[5]
-                if fadr is not None:
-                    ok &= check(
-                        f"FADR bounds ({row[0]})",
-                        0.0 <= float(fadr) <= 100.0,
-                        f"fadr_pct={fadr}",
-                    )
+            bad_fadr = [r for r in rows if r[5] is not None and not (0.0 <= float(r[5]) <= 100.0)]
+            ok &= check("FADR bounds (0..100%)", len(bad_fadr) == 0, f"days={len(rows)}")
         elif label.startswith("KPI-2:") and rows:
-            for row in rows:
-                rr = row[4]
-                if rr is not None:
-                    ok &= check(
-                        f"Return Rate bounds ({row[0]})",
-                        0.0 <= float(rr) <= 100.0,
-                        f"return_rate_pct={rr}",
-                    )
-        elif label.startswith("PRIVACY-CHECK:"):
-            leaks = [
-                row
-                for row in rows
-                if any(
-                    isinstance(col, str) and RAW_PHONE_PATTERN.search(col)
-                    for col in row
-                )
-            ]
-            ok &= check("No unmasked 10-digit phone numbers in orders_masked", len(leaks) == 0, f"leaks={len(leaks)}")
+            bad_rr = [r for r in rows if r[4] is not None and not (0.0 <= float(r[4]) <= 100.0)]
+            ok &= check("Return Rate bounds (0..100%)", len(bad_rr) == 0, f"days={len(rows)}")
+        elif label.startswith("KPI-5:") and rows:
+            bad_sla = [r for r in rows if r[6] is not None and not (0.0 <= float(r[6]) <= 100.0)]
+            ok &= check("Shop SLA Compliance bounds (0..100%)", len(bad_sla) == 0, f"shops={len(rows)}")
+        elif label.startswith("KPI-6:") and rows:
+            bad_sla = [r for r in rows if r[7] is not None and not (0.0 <= float(r[7]) <= 100.0)]
+            ok &= check("Route SLA Compliance bounds (0..100%)", len(bad_sla) == 0, f"routes={len(rows)}")
+        elif label.startswith("KPI-7:") and rows:
+            bad_sla = [r for r in rows if r[5] is not None and not (0.0 <= float(r[5]) <= 100.0)]
+            ok &= check("Service SLA Compliance bounds (0..100%)", len(bad_sla) == 0, f"segments={len(rows)}")
+
+        leaks = [
+            row
+            for row in rows
+            if any(
+                isinstance(col, str) and RAW_PHONE_PATTERN.search(col)
+                for col in row
+            )
+        ]
+        if label.startswith("PRIVACY-CHECK:") or leaks:
+            ok &= check(
+                f"No unmasked 10-digit phone numbers in {label.split(':')[0]}",
+                len(leaks) == 0,
+                f"leaks={len(leaks)}",
+            )
 
         if args.export_dir:
             slug = re.sub(r"[^a-z0-9]+", "_", label.split(":")[0].lower()).strip("_")
