@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS ghn_analytics.orders (
     to_name VARCHAR,
     to_phone VARCHAR,
     to_address VARCHAR,
+    is_redacted BOOLEAN,
+    redacted_at TIMESTAMP(6) WITH TIME ZONE,
     to_province_id INT,
     to_district_id INT,
     ingested_at TIMESTAMP(6) WITH TIME ZONE

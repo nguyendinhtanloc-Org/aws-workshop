@@ -14,6 +14,9 @@ Module này đảm bảo toàn bộ nền tảng tuân thủ **Luật Bảo vệ
 - [sql/05_create_masked_views.sql](../../sql/05_create_masked_views.sql) — View che mờ PII (`ghn_analytics.orders_masked`) cho nhóm BI/Analytics.
 - [cdk/stacks/base_stack.py](../../cdk/stacks/base_stack.py) — Khai báo KMS CMK (`RawDataKey`, `CuratedDataKey`, bật `enable_key_rotation=True`), `BlockPublicAccess.BLOCK_ALL`, `enforce_ssl=True` và S3 Lifecycle Rules.
 - [scripts/validate_contract_fixtures.py](../../scripts/validate_contract_fixtures.py) & [fixtures/ghn/](../../fixtures/ghn/) — Kiểm chứng dữ liệu mẫu không chứa PII thật.
+- [scripts/redact_order.py](../../scripts/redact_order.py) — Redaction có dry-run cho DynamoDB và Iceberg.
+- [scripts/scan_pii.py](../../scripts/scan_pii.py) — Guardrail tĩnh cho masked view, Gold, BI SQL, fixtures và log patterns.
+- [docs/iam-role-matrix.md](../iam-role-matrix.md) — Contract quyền truy cập theo vai trò.
 
 ---
 
@@ -30,15 +33,16 @@ Module này đảm bảo toàn bộ nền tảng tuân thủ **Luật Bảo vệ
 
 1. **Mã hóa theo miền dữ liệu (Domain KMS CMK):** Tách riêng `RawDataKey` và `CuratedDataKey` có xoay khóa tự động hằng năm để có thể thu hồi quyền độc lập.
 2. **Che mờ theo cột (Column-level Masking View):** Nhóm BI chỉ được cấp quyền `SELECT` trên `orders_masked` và `delivery_kpis`, không đọc trực tiếp bảng gốc `orders`.
-3. **Quyền được xóa (`REDACTED`) trên Iceberg:** Thực hiện `UPDATE ... SET to_name = 'REDACTED', to_phone = 'REDACTED', to_address = 'REDACTED'` trực tiếp trên bảng Iceberg mà không làm hỏng chỉ số đơn hàng kế toán.
+3. **Quyền được xóa (`REDACTED`) trên Iceberg và DynamoDB:** Redact ba trường PII, đặt `is_redacted=true` và `redacted_at`. State machine và Iceberg MERGE giữ marker này khi event mới đến.
 
 ---
 
 ## 4. Kịch bản chạy & Giải thích từng bước (Walkthrough)
 
 ```bash
-# Bước 1: Kiểm tra bộ fixture mẫu không rò rỉ dữ liệu thật / credentials
+# Bước 1: Kiểm tra fixture và các bề mặt BI/log không rò rỉ PII
 python3 scripts/validate_contract_fixtures.py
+python3 scripts/scan_pii.py
 
 # Bước 2: Tạo View che mờ PII trên Trino local (dựa trên sql/05_create_masked_views.sql)
 curl -s -X POST http://localhost:8080/v1/statement \
@@ -67,5 +71,5 @@ python3 scripts/validate_contract_fixtures.py
 ## 6. Hiện trạng Local vs AWS
 
 - **Local:** Kiểm thử Masking View & `UPDATE REDACTED` trên Trino Iceberg; quét secret bằng `pre-commit` / `gitleaks`.
-- **AWS (CDK):** [BaseStack](../../cdk/stacks/base_stack.py) đã có sẵn 2 KMS CMK (xoay khóa tự động), S3 `BLOCK_ALL` + SSL bắt buộc + versioning + Lifecycle rules.
+- **AWS (CDK):** [BaseStack](../../cdk/stacks/base_stack.py) có 2 KMS CMK xoay khóa tự động cho S3, cùng `BLOCK_ALL`, SSL bắt buộc, versioning và Lifecycle rules. DynamoDB/SQS dùng AWS-managed KMS encryption theo quyết định 2B.
 

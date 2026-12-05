@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Redact recipient PII in DynamoDB and Iceberg without deleting the order.
+
+The command is intentionally dry-run by default. Use ``--apply`` only after a
+legitimate deletion request has been approved. The redaction marker and
+``is_redacted`` fence prevent later webhook/reconciliation events from
+restoring PII through the state-machine or Iceberg MERGE paths.
+
+Environment:
+    ORDERS_TABLE_NAME: DynamoDB serving table (default: ghn-analytics-dev-orders)
+    TRINO_ENDPOINT: local Trino endpoint (default: http://localhost:8080)
+    ICEBERG_ORDERS_TABLE: fully-qualified Trino table (default:
+        iceberg.ghn_analytics.orders)
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from datetime import UTC, datetime
+from typing import Any
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if os.path.join(ROOT, "src") not in sys.path:
+    sys.path.insert(0, os.path.join(ROOT, "src"))
+
+from shared.trino_client import execute_sql  # noqa: E402
+
+REDACTED = "REDACTED"
+
+
+def sql_literal(value: str) -> str:
+    """Return a safely escaped SQL string literal."""
+    return "'" + value.replace("'", "''") + "'"
+
+
+def table_name(value: str) -> str:
+    """Allow only a qualified SQL identifier supplied by deployment config."""
+    parts = value.split(".")
+    if not parts or any(not part.replace("_", "").isalnum() for part in parts):
+        raise ValueError(f"invalid Iceberg table name: {value!r}")
+    return value
+
+
+def find_order(table: Any, order_code: str, created_date: str | None) -> list[dict[str, Any]]:
+    from boto3.dynamodb.conditions import Key
+
+    response = table.query(
+        KeyConditionExpression=Key("pk").eq(f"ORDER#{order_code}"),
+        ConsistentRead=True,
+    )
+    items = list(response.get("Items", []))
+    if created_date:
+        items = [item for item in items if item.get("sk") == created_date]
+    return items
+
+
+def redact_ddb(table: Any, item: dict[str, Any], now: str) -> str:
+    """Redact one item; repeated runs are safe and reported as already redacted."""
+    from botocore.exceptions import ClientError
+
+    if item.get("is_redacted") is True or item.get("to_phone") == REDACTED:
+        return "already-redacted"
+    try:
+        table.update_item(
+            Key={"pk": item["pk"], "sk": item["sk"]},
+            UpdateExpression=(
+                "SET to_name=:redacted, to_phone=:redacted, to_address=:redacted, "
+                "is_redacted=:true, redacted_at=:at"
+            ),
+            ConditionExpression=(
+                "attribute_exists(pk) AND "
+                "(attribute_not_exists(is_redacted) OR is_redacted = :false)"
+            ),
+            ExpressionAttributeValues={
+                ":redacted": REDACTED,
+                ":true": True,
+                ":false": False,
+                ":at": now,
+            },
+        )
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return "already-redacted"
+        raise
+    return "redacted"
+
+
+def redact_iceberg(order_code: str, table: str, now: str, apply: bool) -> str:
+    """Redact the Iceberg row and report whether it was already redacted."""
+    rows = execute_sql(
+        f"SELECT is_redacted FROM {table} "
+        f"WHERE order_code = {sql_literal(order_code)} LIMIT 1"
+    )
+    if not rows:
+        return "not-found"
+    if bool(rows[0][0]):
+        return "already-redacted"
+    if not apply:
+        return "pending"
+    execute_sql(
+        f"""UPDATE {table}
+SET to_name = {sql_literal(REDACTED)},
+    to_phone = {sql_literal(REDACTED)},
+    to_address = {sql_literal(REDACTED)},
+    is_redacted = true,
+    redacted_at = from_iso8601_timestamp({sql_literal(now)})
+WHERE order_code = {sql_literal(order_code)}
+  AND (is_redacted IS NULL OR is_redacted = false)"""
+    )
+    return "redacted"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("order_code")
+    parser.add_argument("--created-date", help="YYYY-MM-DD; required when multiple DDB rows match")
+    parser.add_argument("--table", default=os.environ.get("ORDERS_TABLE_NAME", "ghn-analytics-dev-orders"))
+    parser.add_argument(
+        "--iceberg-table",
+        default=os.environ.get("ICEBERG_ORDERS_TABLE", "iceberg.ghn_analytics.orders"),
+    )
+    parser.add_argument("--apply", action="store_true", help="perform the redaction; default is dry-run")
+    args = parser.parse_args()
+    iceberg_table = table_name(args.iceberg_table)
+
+    import boto3
+
+    endpoint = os.environ.get("LOCALSTACK_ENDPOINT")
+    ddb_kwargs: dict[str, Any] = {"region_name": os.environ.get("AWS_DEFAULT_REGION", "ap-southeast-1")}
+    if endpoint:
+        ddb_kwargs.update(
+            endpoint_url=endpoint,
+            aws_access_key_id=os.environ.get("AWS_ACCESS_KEY_ID", "test"),
+            aws_secret_access_key=os.environ.get("AWS_SECRET_ACCESS_KEY", "test"),
+        )
+    ddb_table = boto3.resource("dynamodb", **ddb_kwargs).Table(args.table)
+    items = find_order(ddb_table, args.order_code, args.created_date)
+    if not items:
+        print(f"[FAIL] no DynamoDB order found for {args.order_code}")
+        return 1
+    if len(items) > 1:
+        print("[FAIL] multiple order rows found; rerun with --created-date YYYY-MM-DD")
+        return 1
+
+    item = items[0]
+    created_date = str(item["sk"])
+    now = datetime.now(UTC).isoformat()
+    print(f"[{'APPLY' if args.apply else 'DRY-RUN'}] order={args.order_code} created_date={created_date}")
+    print("[INFO] fields: to_name, to_phone, to_address -> REDACTED; is_redacted -> true")
+    if not args.apply:
+        print("[INFO] no changes made; pass --apply after approval")
+        return 0
+
+    ddb_result = redact_ddb(ddb_table, item, now)
+    iceberg_result = redact_iceberg(args.order_code, iceberg_table, now, apply=True)
+    if iceberg_result == "not-found":
+        print(f"[FAIL] Iceberg order not found for {args.order_code}")
+        return 1
+    print(f"[PASS] DynamoDB: {ddb_result}; Iceberg: {iceberg_result}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

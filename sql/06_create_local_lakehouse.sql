@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.orders (
     to_name varchar,
     to_phone varchar,
     to_address varchar,
+    is_redacted boolean,
+    redacted_at timestamp(6) with time zone,
     to_province_id integer,
     to_district_id integer,
     ingested_at timestamp(6) with time zone

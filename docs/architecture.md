@@ -58,7 +58,7 @@ flowchart TD
 
 | Tầng | Lưu trữ | Nguồn sự thật cho | Vòng đời (Retention) |
 |---|---|---|---|
-| **Raw** | S3 `raw/` | Sao lưu nguyên vẹn mọi payload Webhook, Master Data và Reconciliation | 30 ngày nóng (chuyển Glacier theo chính sách lưu trữ) |
+| **Raw** | S3 `raw/` | Sao lưu nguyên vẹn mọi payload Webhook, Master Data và Reconciliation | 30 ngày nóng → Glacier, hết hạn sau 365 ngày |
 | **Bronze** | S3 / MinIO `bronze/` + `iceberg.bronze.ghn_events` | Chỉ mục sự kiện bất biến kèm đường dẫn `raw_uri` và mã băm `raw_sha256` | 90 ngày |
 | **Staging** | Iceberg `bronze_staging.normalized_orders` | Bản ghi phẳng đã chuẩn hóa kiểu dữ liệu và tính toán vòng đời | Lớp trung gian làm mới idempotent |
 | **Silver** | Iceberg `ghn_analytics.order_events` & `orders` | Lịch sử chuyển trạng thái (append-only) và trạng thái hiện hành của đơn | Không giới hạn |

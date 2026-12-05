@@ -69,9 +69,9 @@ WHEN MATCHED AND (
         shipping_fee = COALESCE(source.shipping_fee, target.shipping_fee),
         cod_amount = COALESCE(source.cod_amount, target.cod_amount),
         lead_time_hours = COALESCE(source.lead_time_hours, target.lead_time_hours),
-        to_name = COALESCE(source.to_name, target.to_name),
-        to_phone = COALESCE(source.to_phone, target.to_phone),
-        to_address = COALESCE(source.to_address, target.to_address),
+        to_name = CASE WHEN target.is_redacted THEN target.to_name ELSE COALESCE(source.to_name, target.to_name) END,
+        to_phone = CASE WHEN target.is_redacted THEN target.to_phone ELSE COALESCE(source.to_phone, target.to_phone) END,
+        to_address = CASE WHEN target.is_redacted THEN target.to_address ELSE COALESCE(source.to_address, target.to_address) END,
         to_province_id = COALESCE(source.to_province_id, target.to_province_id),
         to_district_id = COALESCE(source.to_district_id, target.to_district_id),
         ingested_at = current_timestamp
@@ -81,13 +81,13 @@ WHEN NOT MATCHED THEN
         delivery_attempt, phase_rank, created_at, created_date, 
         updated_at, delivered_at, weight, shipping_fee, 
         cod_amount, lead_time_hours, to_name, to_phone, 
-        to_address, to_province_id, to_district_id, ingested_at
+        to_address, to_province_id, to_district_id, is_redacted, redacted_at, ingested_at
     )
     VALUES (
         source.order_code, source.client_order_code, source.status, source.is_terminal, 
         source.delivery_attempt, source.phase_rank, source.created_at, source.created_date, 
         source.updated_at, source.delivered_at, source.weight, source.shipping_fee, 
         source.cod_amount, source.lead_time_hours, source.to_name, source.to_phone, 
-        source.to_address, source.to_province_id, source.to_district_id, current_timestamp
+        source.to_address, source.to_province_id, source.to_district_id, false, NULL, current_timestamp
     );
 
