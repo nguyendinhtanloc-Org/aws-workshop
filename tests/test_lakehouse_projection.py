@@ -204,6 +204,8 @@ def test_aws_and_local_ddl_column_parity() -> None:
         "ghn_analytics.dim_shops",
         "ghn_analytics.dim_provinces",
         "ghn_analytics.dim_services",
+        "ghn_analytics.shop_daily_kpis",
+        "ghn_analytics.route_kpis",
     }
     assert aws_tables == local_tables
 
@@ -389,4 +391,20 @@ def test_sync_dimensions_province_region_classification() -> None:
     assert sync_dimensions.classify_region(202, "Hồ Chí Minh", 3) == "South"
     assert sync_dimensions.classify_region(999, "Quảng Ninh", None) == "North"
     assert sync_dimensions.classify_region(998, "Thừa Thiên Huế", None) == "Central"
+
+
+def test_gold_mart_sql_has_sla_metrics_zero_pii_and_valid_date_filter() -> None:
+    for filename, target_table in (
+        ("09_refresh_shop_daily_kpis.sql", "iceberg.ghn_analytics.shop_daily_kpis"),
+        ("10_refresh_route_kpis.sql", "iceberg.ghn_analytics.route_kpis"),
+    ):
+        sql = run_lakehouse_local._load_sql_file(filename, day="2026-12-01")
+        assert f"MERGE INTO {target_table}" in sql
+        for metric in ("sla_met_orders", "sla_evaluated_orders", "sla_compliance_pct", "fadr_pct", "return_rate_pct"):
+            assert metric in sql
+        for pii_col in ("to_name", "to_phone", "to_address"):
+            assert pii_col not in sql
+        where_pos = sql.index("WHERE o.created_date = DATE '2026-12-01'")
+        last_join_pos = sql.rindex("LEFT JOIN")
+        assert where_pos > last_join_pos
 

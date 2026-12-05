@@ -209,6 +209,24 @@ WHEN NOT MATCHED THEN
 """)
 
 
+def _load_sql_file(filename: str, day: str | None = None) -> str:
+    raw = (ROOT / "sql" / filename).read_text(encoding="utf-8")
+    lines = [line for line in raw.splitlines() if not line.strip().startswith("--")]
+    sql = "\n".join(lines).strip().rstrip(";")
+    if day is not None:
+        day = _validate_day(day)
+        sql = sql.replace("WHERE 1 = 1", f"WHERE o.created_date = DATE '{day}'", 1)
+    return sql
+
+
+def gold_shop_kpis(day: str | None = None) -> None:
+    execute_sql(_load_sql_file("09_refresh_shop_daily_kpis.sql", day=day))
+
+
+def gold_route_kpis(day: str | None = None) -> None:
+    execute_sql(_load_sql_file("10_refresh_route_kpis.sql", day=day))
+
+
 MAINTENANCE_TABLES = (
     "iceberg.ghn_analytics.order_events",
     "iceberg.ghn_analytics.orders",
@@ -279,6 +297,8 @@ def main() -> int:
         print(f"[PASS] Silver refresh complete for {args.date}")
         if args.gold:
             gold_kpis(args.date)
+            gold_shop_kpis(args.date)
+            gold_route_kpis(args.date)
             print(f"[PASS] Gold refresh complete for {args.date}")
 
     if args.maintain:

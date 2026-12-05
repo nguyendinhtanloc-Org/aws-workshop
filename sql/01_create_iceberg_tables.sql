@@ -178,3 +178,67 @@ TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'
 );
+
+-- ----------------------------------------------------------------------------
+-- 5. Gold Data Marts (Multi-Shop & Multi-Route Analytics - Zero PII)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS ghn_analytics.shop_daily_kpis (
+    created_date DATE,
+    shop_id VARCHAR,
+    shop_name VARCHAR,
+    category VARCHAR,
+    tier VARCHAR,
+    total_orders INT,
+    delivered_orders INT,
+    first_attempt_delivered INT,
+    first_attempt_completed INT,
+    returned_orders INT,
+    failed_orders INT,
+    mature_cohort_orders INT,
+    sla_met_orders INT,
+    sla_evaluated_orders INT,
+    sla_compliance_pct DOUBLE,
+    avg_lead_time_hours DOUBLE,
+    fadr_pct DOUBLE,
+    return_rate_pct DOUBLE,
+    total_cod_amount DECIMAL(14, 2),
+    total_shipping_fee DECIMAL(14, 2),
+    aggregated_at TIMESTAMP(6) WITH TIME ZONE
+)
+PARTITIONED BY (created_date)
+LOCATION 's3://${CURATED_BUCKET}/iceberg/ghn_analytics/shop_daily_kpis/'
+TBLPROPERTIES (
+    'table_type' = 'ICEBERG',
+    'format' = 'PARQUET'
+);
+
+CREATE TABLE IF NOT EXISTS ghn_analytics.route_kpis (
+    created_date DATE,
+    from_province_id INT,
+    from_province_name VARCHAR,
+    from_region VARCHAR,
+    to_province_id INT,
+    to_province_name VARCHAR,
+    to_region VARCHAR,
+    service_type_id INT,
+    service_name VARCHAR,
+    is_inter_region BOOLEAN,
+    total_orders INT,
+    delivered_orders INT,
+    returned_orders INT,
+    sla_met_orders INT,
+    sla_evaluated_orders INT,
+    sla_compliance_pct DOUBLE,
+    avg_lead_time_hours DOUBLE,
+    fadr_pct DOUBLE,
+    return_rate_pct DOUBLE,
+    total_cod_amount DECIMAL(14, 2),
+    total_shipping_fee DECIMAL(14, 2),
+    aggregated_at TIMESTAMP(6) WITH TIME ZONE
+)
+PARTITIONED BY (created_date)
+LOCATION 's3://${CURATED_BUCKET}/iceberg/ghn_analytics/route_kpis/'
+TBLPROPERTIES (
+    'table_type' = 'ICEBERG',
+    'format' = 'PARQUET'
+);

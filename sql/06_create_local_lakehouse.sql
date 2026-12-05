@@ -114,3 +114,52 @@ CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.dim_services (
     sla_inter_region_hours double,
     updated_at timestamp(6) with time zone
 ) WITH (format = 'PARQUET', format_version = 2);
+
+CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.shop_daily_kpis (
+    created_date date,
+    shop_id varchar,
+    shop_name varchar,
+    category varchar,
+    tier varchar,
+    total_orders integer,
+    delivered_orders integer,
+    first_attempt_delivered integer,
+    first_attempt_completed integer,
+    returned_orders integer,
+    failed_orders integer,
+    mature_cohort_orders integer,
+    sla_met_orders integer,
+    sla_evaluated_orders integer,
+    sla_compliance_pct double,
+    avg_lead_time_hours double,
+    fadr_pct double,
+    return_rate_pct double,
+    total_cod_amount decimal(14, 2),
+    total_shipping_fee decimal(14, 2),
+    aggregated_at timestamp(6) with time zone
+) WITH (format = 'PARQUET', format_version = 2);
+
+CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.route_kpis (
+    created_date date,
+    from_province_id integer,
+    from_province_name varchar,
+    from_region varchar,
+    to_province_id integer,
+    to_province_name varchar,
+    to_region varchar,
+    service_type_id integer,
+    service_name varchar,
+    is_inter_region boolean,
+    total_orders integer,
+    delivered_orders integer,
+    returned_orders integer,
+    sla_met_orders integer,
+    sla_evaluated_orders integer,
+    sla_compliance_pct double,
+    avg_lead_time_hours double,
+    fadr_pct double,
+    return_rate_pct double,
+    total_cod_amount decimal(14, 2),
+    total_shipping_fee decimal(14, 2),
+    aggregated_at timestamp(6) with time zone
+) WITH (format = 'PARQUET', format_version = 2);

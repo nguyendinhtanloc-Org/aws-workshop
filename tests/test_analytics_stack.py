@@ -16,6 +16,8 @@ def test_load_athena_sql_strips_local_catalog_and_comments() -> None:
         "02_merge_order_events.sql",
         "03_merge_orders.sql",
         "07_refresh_gold_kpis.sql",
+        "09_refresh_shop_daily_kpis.sql",
+        "10_refresh_route_kpis.sql",
     ):
         raw = (sql_dir / filename).read_text(encoding="utf-8")
         lines = [line for line in raw.splitlines() if not line.strip().startswith("--")]
