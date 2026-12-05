@@ -40,8 +40,9 @@ Mỗi tầng dữ liệu có **một vai trò duy nhất**:
 | `src/lambda/processor/` | Tiêu thụ SQS FIFO, chuẩn hóa trạng thái, ghi idempotent vào DynamoDB và lưu Bronze Iceberg. |
 | `src/glue/` | Thư viện kiểm tra chất lượng dữ liệu, phân vùng và schema dùng chung. |
 | `src/shared/` | Client dùng chung giữa các runtime (ví dụ `trino_client.py`). |
-| `sql/` | Bộ câu lệnh Iceberg DDL, `MERGE INTO` Silver/Gold, bảo trì `OPTIMIZE`/`VACUUM` và View che mờ PII. |
-| `scripts/` | Công cụ khởi tạo local, chạy pipeline, giả lập dữ liệu, kiểm tra Lakehouse và vận hành (backfill, DLQ replay). |
+| `sql/` | Bộ câu lệnh Iceberg DDL, `MERGE INTO` Silver/Gold, bảo trì `OPTIMIZE`/`VACUUM`, View che mờ PII và migration redaction. |
+| `quicksight/` | Đặc tả Amazon QuickSight BI Dashboard và bộ truy vấn KPI không chứa PII (`kpi_queries.sql`). |
+| `scripts/` | Công cụ khởi tạo local, chạy pipeline, giả lập chaos, bảo mật PII, kiểm tra Lakehouse/BI và vận hành. |
 | `fixtures/` | Dữ liệu mẫu GHN đã khử thông tin nhạy cảm (PII) phục vụ kiểm thử hợp đồng dữ liệu. |
 | `tests/` | Kiểm thử tích hợp (LocalStack/MinIO/Trino), kiểm thử Lakehouse và E2E. |
 | `docs/` | Kiến trúc chi tiết, hợp đồng dữ liệu, hướng dẫn webhook local, runbook vận hành và các bản ghi quyết định (ADR). |
@@ -133,8 +134,13 @@ Chi tiết nối với tài khoản GHN Staging thật xem tại [docs/local-web
 | | `validate_contract_fixtures.py` | Kiểm tra cấu trúc JSON mẫu trong `fixtures/ghn/`. |
 | | `smoke_local_pipeline.py` | Kiểm thử nhanh luồng Ingest → SQS → Processor → DynamoDB/Bronze. |
 | | `verify_webhook_replay.py` | Kiểm thử E2E bắn lặp webhook qua tunnel và xác minh toàn bộ Lakehouse. |
+| | `run_chaos_suite.py` | Chạy bộ 6 kịch bản Chaos Test (`TC-01` → `TC-06`) kiểm chứng bất biến toàn luồng. |
+| | `reconcile_pipeline.py` | Đối soát số lượng, trạng thái và MD5 checksum xuyên suốt 3 lớp Source → DynamoDB → Iceberg. |
+| | `verify_bi_kpis.py` | Kiểm chứng 4 KPI BI trên `delivery_kpis`/`orders_masked`, quét rò rỉ PII và xuất CSV/HTML. |
 | | `inspect_local_data.py` | Xem trực tiếp dữ liệu đang lưu trong S3 Raw, DynamoDB và SQS LocalStack. |
 | | `test_api.py` | Thăm dò chỉ đọc (read-only) các endpoint GHN bằng token trong `.env`. |
+| **Bảo mật PII** | `scan_pii.py` | Quét tĩnh chống rò rỉ PII trong Gold SQL, BI SQL, fixtures và log Lambda. |
+| | `redact_order.py` | Thực thi quyền được xóa (Right-to-be-Forgotten) trên DynamoDB & Iceberg (`--apply`). |
 | **Vận hành AWS** | `validate_env.py` | Kiểm tra biến môi trường trước khi deploy AWS CDK. |
 | | `replay_dlq.py` | Đẩy lại bản ghi lỗi từ DLQ về SQS FIFO (hỗ trợ `--dry-run`). |
 | | `backfill.py` | Nạp bù dữ liệu lịch sử cho danh sách mã đơn chỉ định. |
