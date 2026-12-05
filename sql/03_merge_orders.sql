@@ -31,6 +31,7 @@ USING (
                 PARTITION BY order_code, created_date
                 ORDER BY 
                     is_terminal DESC, 
+                    CASE WHEN is_terminal THEN ingest_time END ASC NULLS LAST,
                     delivery_attempt DESC, 
                     phase_rank DESC, 
                     updated_at DESC
@@ -49,7 +50,7 @@ USING (
 ON target.created_date = source.created_date 
    AND target.order_code = source.order_code
 WHEN MATCHED AND (
-    target.is_terminal = false AND (
+    COALESCE(target.is_redacted, false) = false AND target.is_terminal = false AND (
         source.is_terminal = true OR
         source.delivery_attempt > target.delivery_attempt OR
         (source.delivery_attempt = target.delivery_attempt AND (

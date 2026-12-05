@@ -1,36 +1,74 @@
 -- ============================================================================
--- GHN Logistics Analytics Platform: Iceberg Tables DDL (Athena v3 / Trino Engine)
--- Target Catalog: Glue Data Catalog (AWS) / MinIO REST Catalog (Local)
--- Database: ghn_analytics
+-- GHN Logistics Analytics Platform: Iceberg Tables DDL (Amazon Athena Engine v3)
+-- Target Catalog: AWS Glue Data Catalog (bronze_staging & ghn_analytics)
+-- Replace ${CURATED_BUCKET} with the BaseStack CuratedBucketName output when
+-- running manually in Athena Console; BronzeProjector Lambda substitutes it
+-- automatically at runtime.
 -- ============================================================================
+
+CREATE DATABASE IF NOT EXISTS bronze_staging
+COMMENT 'GHN Logistics Data Lakehouse - Normalized Bronze Staging layer';
 
 CREATE DATABASE IF NOT EXISTS ghn_analytics
 COMMENT 'GHN Logistics Data Lakehouse - Silver and Gold layers';
 
 -- ----------------------------------------------------------------------------
--- 1. Table: silver.order_events (Append-only Event Log)
--- Source of Truth for State Transition History and Lead-time KPI computation
+-- 0. Table: bronze_staging.normalized_orders (Typed Staging Input for MERGE)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS bronze_staging.normalized_orders (
+    event_id VARCHAR,
+    order_code VARCHAR,
+    client_order_code VARCHAR,
+    status VARCHAR,
+    event_type VARCHAR,
+    source VARCHAR,
+    created_at TIMESTAMP(6) WITH TIME ZONE,
+    updated_at TIMESTAMP(6) WITH TIME ZONE,
+    delivered_at TIMESTAMP(6) WITH TIME ZONE,
+    created_date DATE,
+    delivery_attempt INT,
+    phase_rank INT,
+    weight DECIMAL(12, 2),
+    shipping_fee DECIMAL(12, 2),
+    cod_amount DECIMAL(12, 2),
+    lead_time_hours DECIMAL(8, 2),
+    to_name VARCHAR,
+    to_phone VARCHAR,
+    to_address VARCHAR,
+    to_province_id INT,
+    to_district_id INT,
+    raw_uri VARCHAR,
+    raw_sha256 VARCHAR,
+    ingest_time TIMESTAMP(6) WITH TIME ZONE
+)
+LOCATION 's3://${CURATED_BUCKET}/iceberg/bronze_staging/normalized_orders/'
+TBLPROPERTIES (
+    'table_type' = 'ICEBERG',
+    'format' = 'PARQUET'
+);
+
+-- ----------------------------------------------------------------------------
+-- 1. Table: ghn_analytics.order_events (Silver Append-only Event Log)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS ghn_analytics.order_events (
     order_code VARCHAR,
     status VARCHAR,
     updated_at TIMESTAMP(6) WITH TIME ZONE,
-    created_date VARCHAR,
+    created_date DATE,
     event_id VARCHAR,
     delivery_attempt INT,
     phase_rank INT,
     ingested_at TIMESTAMP(6) WITH TIME ZONE
 )
-WITH (
-    table_type = 'ICEBERG',
-    format = 'PARQUET',
-    partitioning = ARRAY['created_date'],
-    is_external = false
+PARTITIONED BY (created_date)
+LOCATION 's3://${CURATED_BUCKET}/iceberg/ghn_analytics/order_events/'
+TBLPROPERTIES (
+    'table_type' = 'ICEBERG',
+    'format' = 'PARQUET'
 );
 
 -- ----------------------------------------------------------------------------
--- 2. Table: silver.orders (Current State Snapshot)
--- Source of Truth for Current Order States, updated via MERGE INTO
+-- 2. Table: ghn_analytics.orders (Silver Current State Snapshot)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS ghn_analytics.orders (
     order_code VARCHAR,
@@ -40,10 +78,10 @@ CREATE TABLE IF NOT EXISTS ghn_analytics.orders (
     delivery_attempt INT,
     phase_rank INT,
     created_at TIMESTAMP(6) WITH TIME ZONE,
-    created_date VARCHAR,
+    created_date DATE,
     updated_at TIMESTAMP(6) WITH TIME ZONE,
     delivered_at TIMESTAMP(6) WITH TIME ZONE,
-    weight DECIMAL(10, 2),
+    weight DECIMAL(12, 2),
     shipping_fee DECIMAL(12, 2),
     cod_amount DECIMAL(12, 2),
     lead_time_hours DECIMAL(8, 2),
@@ -56,35 +94,36 @@ CREATE TABLE IF NOT EXISTS ghn_analytics.orders (
     to_district_id INT,
     ingested_at TIMESTAMP(6) WITH TIME ZONE
 )
-WITH (
-    table_type = 'ICEBERG',
-    format = 'PARQUET',
-    partitioning = ARRAY['created_date', 'bucket(order_code, 16)'],
-    is_external = false
+PARTITIONED BY (created_date, bucket(16, order_code))
+LOCATION 's3://${CURATED_BUCKET}/iceberg/ghn_analytics/orders/'
+TBLPROPERTIES (
+    'table_type' = 'ICEBERG',
+    'format' = 'PARQUET'
 );
 
 -- ----------------------------------------------------------------------------
--- 3. Table: gold.delivery_kpis (Daily Aggregated Logistics Metrics)
+-- 3. Table: ghn_analytics.delivery_kpis (Gold Daily Aggregated Logistics KPIs)
+-- Contains zero PII columns (safe for BI / QuickSight direct access).
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS ghn_analytics.delivery_kpis (
-    created_date VARCHAR,
-    from_province_id INT,
-    to_province_id INT,
+    created_date DATE,
     total_orders INT,
     delivered_orders INT,
     first_attempt_delivered INT,
     first_attempt_completed INT,
     returned_orders INT,
+    failed_orders INT,
     mature_cohort_orders INT,
     avg_lead_time_hours DOUBLE,
     fadr_pct DOUBLE,
     return_rate_pct DOUBLE,
+    total_cod_amount DECIMAL(14, 2),
+    total_shipping_fee DECIMAL(14, 2),
     aggregated_at TIMESTAMP(6) WITH TIME ZONE
 )
-WITH (
-    table_type = 'ICEBERG',
-    format = 'PARQUET',
-    partitioning = ARRAY['created_date'],
-    is_external = false
+PARTITIONED BY (created_date)
+LOCATION 's3://${CURATED_BUCKET}/iceberg/ghn_analytics/delivery_kpis/'
+TBLPROPERTIES (
+    'table_type' = 'ICEBERG',
+    'format' = 'PARQUET'
 );
-

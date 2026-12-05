@@ -58,7 +58,12 @@ USING (
         SELECT enriched.*,
                row_number() OVER (
                    PARTITION BY order_code, created_date
-                   ORDER BY is_terminal DESC, delivery_attempt DESC, phase_rank DESC, updated_at DESC
+                   ORDER BY
+                       is_terminal DESC,
+                       CASE WHEN is_terminal THEN ingest_time END ASC NULLS LAST,
+                       delivery_attempt DESC,
+                       phase_rank DESC,
+                       updated_at DESC
                ) AS rn
         FROM (
             SELECT n.*, ({TERMINAL_STATUS_SQL}) AS is_terminal
@@ -70,7 +75,7 @@ USING (
 ) s
 ON t.order_code = s.order_code AND t.created_date = s.created_date
 WHEN MATCHED AND (
-    NOT t.is_terminal AND (
+    NOT COALESCE(t.is_redacted, false) AND NOT t.is_terminal AND (
         s.is_terminal
         OR s.delivery_attempt > t.delivery_attempt
         OR (s.delivery_attempt = t.delivery_attempt AND (
