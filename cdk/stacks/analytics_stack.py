@@ -124,12 +124,22 @@ class AnalyticsStack(Stack):
         refresh_gold = self._athena_step(
             "RefreshGoldKpis", _load_athena_sql("07_refresh_gold_kpis.sql")
         )
+        refresh_shop_kpis = self._athena_step(
+            "RefreshShopDailyKpis", _load_athena_sql("09_refresh_shop_daily_kpis.sql")
+        )
+        refresh_route_kpis = self._athena_step(
+            "RefreshRouteKpis", _load_athena_sql("10_refresh_route_kpis.sql")
+        )
 
         self.curation_state_machine = sfn.StateMachine(
             self,
             "LakehouseCurationStateMachine",
             definition_body=sfn.DefinitionBody.from_chainable(
-                project_staging.next(merge_events).next(merge_orders).next(refresh_gold)
+                project_staging.next(merge_events)
+                .next(merge_orders)
+                .next(refresh_gold)
+                .next(refresh_shop_kpis)
+                .next(refresh_route_kpis)
             ),
             timeout=Duration.minutes(30),
         )

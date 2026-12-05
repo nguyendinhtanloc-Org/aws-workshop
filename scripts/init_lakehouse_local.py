@@ -24,6 +24,15 @@ def main() -> int:
     # Evolve existing local tables cleanly if created before newer columns were added.
     migrations = (
         (
+            "iceberg.bronze_staging.normalized_orders",
+            (
+                ("shop_id", "varchar"),
+                ("from_province_id", "integer"),
+                ("service_type_id", "integer"),
+                ("payment_type_id", "integer"),
+            ),
+        ),
+        (
             "iceberg.ghn_analytics.delivery_kpis",
             (
                 ("first_attempt_delivered", "integer"),
@@ -39,6 +48,10 @@ def main() -> int:
             (
                 ("is_redacted", "boolean"),
                 ("redacted_at", "timestamp(6) with time zone"),
+                ("shop_id", "varchar"),
+                ("from_province_id", "integer"),
+                ("service_type_id", "integer"),
+                ("payment_type_id", "integer"),
             ),
         ),
     )

@@ -13,9 +13,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
+import generate_realistic_dataset  # noqa: E402
 import init_lakehouse_local  # noqa: E402
 import redact_order  # noqa: E402
 import run_lakehouse_local  # noqa: E402
+import simulate_webhook  # noqa: E402
+import sync_dimensions  # noqa: E402
 from demo_lakehouse_dataset import build_demo_events  # noqa: E402
 from project_bronze_to_staging import project_record  # noqa: E402
 from run_lakehouse_local import TERMINAL_STATUS_SQL  # noqa: E402
@@ -124,6 +127,8 @@ def test_init_lakehouse_evolves_missing_orders_redaction_columns() -> None:
 
     def fake_execute(sql: str) -> list[list[str]]:
         executed.append(sql)
+        if sql == "DESCRIBE iceberg.bronze_staging.normalized_orders":
+            return [["event_id"], ["order_code"]]
         if sql == "DESCRIBE iceberg.ghn_analytics.delivery_kpis":
             return [["created_date"], ["total_orders"]]
         if sql == "DESCRIBE iceberg.ghn_analytics.orders":
@@ -137,6 +142,9 @@ def test_init_lakehouse_evolves_missing_orders_redaction_columns() -> None:
 
     assert any("ALTER TABLE iceberg.ghn_analytics.orders ADD COLUMN is_redacted boolean" in s for s in executed)
     assert any("ALTER TABLE iceberg.ghn_analytics.orders ADD COLUMN redacted_at timestamp(6) with time zone" in s for s in executed)
+    for table in ("iceberg.bronze_staging.normalized_orders", "iceberg.ghn_analytics.orders"):
+        for col in ("shop_id varchar", "from_province_id integer", "service_type_id integer", "payment_type_id integer"):
+            assert any(f"ALTER TABLE {table} ADD COLUMN {col}" in s for s in executed)
 
 
 def test_redact_iceberg_filters_by_created_date_and_is_idempotent() -> None:
@@ -195,6 +203,11 @@ def test_aws_and_local_ddl_column_parity() -> None:
         "ghn_analytics.order_events",
         "ghn_analytics.orders",
         "ghn_analytics.delivery_kpis",
+        "ghn_analytics.dim_shops",
+        "ghn_analytics.dim_provinces",
+        "ghn_analytics.dim_services",
+        "ghn_analytics.shop_daily_kpis",
+        "ghn_analytics.route_kpis",
     }
     assert aws_tables == local_tables
 
@@ -244,4 +257,196 @@ def test_masked_view_handles_empty_strings_and_variable_phone_lengths() -> None:
     assert "TRIM(to_name) = ''" in masked_sql
     assert "TRIM(to_phone) = ''" in masked_sql
     assert "LENGTH(TRIM(to_phone)) - 1" in masked_sql
+    for col in ("shop_id", "from_province_id", "service_type_id", "payment_type_id"):
+        assert col in masked_sql
+
+
+def test_multi_shop_and_route_fields_propagate_end_to_end() -> None:
+    import importlib.util
+
+    ingestor_dir = str(ROOT / "src" / "lambda" / "ingestor")
+    proc_dir = str(ROOT / "src" / "lambda" / "processor")
+    added_paths: list[str] = []
+    for d in (ingestor_dir, proc_dir):
+        if d not in sys.path:
+            sys.path.append(d)
+            added_paths.append(d)
+    try:
+        wh_spec = importlib.util.spec_from_file_location(
+            "_test_webhook_handler",
+            ROOT / "src" / "lambda" / "ingestor" / "webhook_handler.py",
+        )
+        assert wh_spec is not None and wh_spec.loader is not None
+        wh_mod = importlib.util.module_from_spec(wh_spec)
+        wh_spec.loader.exec_module(wh_mod)
+
+        tf_spec = importlib.util.spec_from_file_location(
+            "_test_transformer",
+            ROOT / "src" / "lambda" / "processor" / "transformer.py",
+        )
+        assert tf_spec is not None and tf_spec.loader is not None
+        tf_mod = importlib.util.module_from_spec(tf_spec)
+        tf_spec.loader.exec_module(tf_mod)
+
+        bp_spec = importlib.util.spec_from_file_location(
+            "_test_bronze_projector_ms",
+            ROOT / "src" / "lambda" / "processor" / "bronze_projector.py",
+        )
+        assert bp_spec is not None and bp_spec.loader is not None
+        bp_mod = importlib.util.module_from_spec(bp_spec)
+        bp_spec.loader.exec_module(bp_mod)
+
+        normalized = wh_mod.parse_webhook_payload(
+            {
+                "OrderCode": "ORD-SHOP-01",
+                "ShopID": "SHOP-HCM-01",
+                "Status": "delivered",
+                "CreatedDate": "2026-12-01T08:00:00Z",
+                "Time": "2026-12-01T14:00:00Z",
+                "FinishDate": "2026-12-01T14:00:00Z",
+                "FromProvinceID": 202,
+                "ToProvinceID": 201,
+                "ToDistrictID": 1442,
+                "ServiceTypeID": 2,
+                "PaymentTypeID": 1,
+                "Weight": 800,
+                "TotalFee": 32000,
+                "CODAmount": 450000,
+            }
+        )
+        assert normalized["shop_id"] == "SHOP-HCM-01"
+        assert normalized["from_province_id"] == 202
+        assert normalized["to_province_id"] == 201
+        assert normalized["service_type_id"] == 2
+        assert normalized["payment_type_id"] == 1
+
+        ddb_item = tf_mod.transform_order(normalized)
+        assert ddb_item["shop_id"] == "SHOP-HCM-01"
+        assert ddb_item["from_province_id"] == Decimal("202")
+        assert ddb_item["service_type_id"] == Decimal("2")
+        assert ddb_item["payment_type_id"] == Decimal("1")
+
+        staged = project_record(
+            normalized,
+            event_id="evt-ms-1",
+            source="ghn_webhook",
+            ingest_time="2026-12-01T14:01:00Z",
+            raw_uri="s3://ghn-analytics-bronze/raw/evt-ms-1.json",
+            raw_sha256="deadbeef",
+        )
+        assert staged["shop_id"] == "SHOP-HCM-01"
+        assert staged["from_province_id"] == 202
+        assert staged["service_type_id"] == 2
+        assert staged["payment_type_id"] == 1
+
+        sql_tuple = bp_mod.build_staging_values_sql(
+            normalized,
+            raw_uri="s3://raw/evt-ms-1.json",
+            raw_bytes=b"{}",
+            source="ghn_webhook",
+            ingested_at="2026-12-01T14:01:00Z",
+        )
+        assert "'SHOP-HCM-01'" in sql_tuple
+    finally:
+        for d in added_paths:
+            if d in sys.path:
+                sys.path.remove(d)
+
+
+def test_sync_dimensions_builds_idempotent_merges_and_includes_live_shop() -> None:
+    executed: list[str] = []
+
+    def fake_exec(sql: str) -> list[list[object]]:
+        executed.append(sql)
+        return []
+
+    counts = sync_dimensions.sync_all(
+        target="local",
+        live_ghn=False,
+        live_shop_id="199999",
+        executor=fake_exec,
+    )
+    assert counts["dim_shops"] == len(sync_dimensions.DEFAULT_SHOPS) + 1
+    assert counts["dim_provinces"] == len(sync_dimensions.DEFAULT_PROVINCES)
+    assert counts["dim_services"] == len(sync_dimensions.DEFAULT_SERVICES)
+    assert len(executed) == 3
+    assert "MERGE INTO iceberg.ghn_analytics.dim_shops" in executed[0]
+    assert "'199999'" in executed[0]
+    assert "TRUE" in executed[0]
+    assert "MERGE INTO iceberg.ghn_analytics.dim_provinces" in executed[1]
+    assert "MERGE INTO iceberg.ghn_analytics.dim_services" in executed[2]
+
+    athena_sql: list[str] = []
+    sync_dimensions.sync_all(
+        target="athena",
+        live_ghn=False,
+        live_shop_id="",
+        executor=lambda s: (athena_sql.append(s), [])[1],
+    )
+    assert "MERGE INTO ghn_analytics.dim_shops" in athena_sql[0]
+    assert "iceberg." not in athena_sql[0]
+
+
+def test_sync_dimensions_province_region_classification() -> None:
+    assert sync_dimensions.classify_region(201, "Hà Nội", 1) == "North"
+    assert sync_dimensions.classify_region(203, "Đà Nẵng", 2) == "Central"
+    assert sync_dimensions.classify_region(202, "Hồ Chí Minh", 3) == "South"
+    assert sync_dimensions.classify_region(999, "Quảng Ninh", None) == "North"
+    assert sync_dimensions.classify_region(998, "Thừa Thiên Huế", None) == "Central"
+
+
+def test_gold_mart_sql_has_sla_metrics_zero_pii_and_valid_date_filter() -> None:
+    for filename, target_table in (
+        ("09_refresh_shop_daily_kpis.sql", "iceberg.ghn_analytics.shop_daily_kpis"),
+        ("10_refresh_route_kpis.sql", "iceberg.ghn_analytics.route_kpis"),
+    ):
+        sql = run_lakehouse_local._load_sql_file(filename, day="2026-12-01")
+        assert f"MERGE INTO {target_table}" in sql
+        for metric in ("sla_met_orders", "sla_evaluated_orders", "sla_compliance_pct", "fadr_pct", "return_rate_pct"):
+            assert metric in sql
+        for pii_col in ("to_name", "to_phone", "to_address"):
+            assert pii_col not in sql
+        where_pos = sql.index("WHERE o.created_date = DATE '2026-12-01'")
+        last_join_pos = sql.rindex("LEFT JOIN")
+        assert where_pos > last_join_pos
+
+
+def test_realistic_dataset_generator_seasonality_and_determinism() -> None:
+    import random
+    from datetime import date
+
+    # 11/11 double-day sale spike > weekend > normal weekday
+    assert generate_realistic_dataset.day_volume_multiplier(date(2026, 11, 11)) >= 2.0
+    assert generate_realistic_dataset.day_volume_multiplier(date(2026, 11, 14)) > 1.0  # Saturday
+    assert generate_realistic_dataset.day_volume_multiplier(date(2026, 11, 26)) > 1.0  # Payday
+
+    c1, r1 = generate_realistic_dataset.generate_day_staging_rows(
+        date(2026, 11, 11), base_orders=40, rng=random.Random(42), is_recent_day=False
+    )
+    c2, r2 = generate_realistic_dataset.generate_day_staging_rows(
+        date(2026, 11, 11), base_orders=40, rng=random.Random(42), is_recent_day=False
+    )
+    assert c1 == c2 >= 80
+    assert len(r1) == len(r2) > c1
+    assert {r["shop_id"] for r in r1}.issubset({s["shop_id"] for s in generate_realistic_dataset.SHOP_PROFILES})
+    assert len({r["shop_id"] for r in r1}) >= 6
+    tuple_sql = generate_realistic_dataset._row_to_sql_tuple(r1[0])
+    assert "DATE '2026-11-11'" in tuple_sql
+
+
+def test_simulate_webhook_emits_multi_shop_and_route_fields() -> None:
+    events = simulate_webhook.generate_order_history(
+        "SIM-MS-001",
+        flow_type="happy_path",
+        shop_id="SHOP-HN-TECH",
+        from_province_id=201,
+        service_type_id=1,
+    )
+    assert len(events) == 5
+    for ev in events:
+        assert ev["ShopID"] == "SHOP-HN-TECH"
+        assert ev["FromProvinceID"] == 201
+        assert ev["ServiceTypeID"] == 1
+        assert ev["ToProvinceID"] in simulate_webhook.PROVINCE_ID_BY_NAME.values()
+        assert ev["PaymentTypeID"] in (1, 2)
 

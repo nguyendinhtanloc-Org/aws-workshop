@@ -108,10 +108,14 @@ def project_record(
     if lead_time is None and created_dt is not None and delivered_dt is not None:
         lead_time = Decimal(str(round((delivered_dt - created_dt).total_seconds() / 3600, 2)))
 
+    raw_shop_id = order.get("shop_id")
+    shop_id = str(raw_shop_id).strip() if raw_shop_id not in (None, "") else None
+
     return {
         "event_id": str(event_id),
         "order_code": code,
         "client_order_code": order.get("client_order_code"),
+        "shop_id": shop_id,
         "status": status,
         "event_type": order.get("event_type"),
         "source": str(source),
@@ -128,8 +132,11 @@ def project_record(
         "to_name": order.get("to_name"),
         "to_phone": order.get("to_phone"),
         "to_address": order.get("to_address"),
+        "from_province_id": int_or_none(order.get("from_province_id")),
         "to_province_id": int_or_none(order.get("to_province_id")),
         "to_district_id": int_or_none(order.get("to_district_id")),
+        "service_type_id": int_or_none(order.get("service_type_id")),
+        "payment_type_id": int_or_none(order.get("payment_type_id")),
         "raw_uri": str(raw_uri),
         "raw_sha256": str(raw_sha256),
         "ingest_time": ts(ingest_time),
@@ -176,6 +183,7 @@ def main() -> int:
         "event_id",
         "order_code",
         "client_order_code",
+        "shop_id",
         "status",
         "event_type",
         "source",
@@ -192,8 +200,11 @@ def main() -> int:
         "to_name",
         "to_phone",
         "to_address",
+        "from_province_id",
         "to_province_id",
         "to_district_id",
+        "service_type_id",
+        "payment_type_id",
         "raw_uri",
         "raw_sha256",
         "ingest_time",
@@ -225,6 +236,7 @@ def main() -> int:
             q(staged["event_id"]),
             q(staged["order_code"]),
             q(staged["client_order_code"]),
+            q(staged["shop_id"]),
             q(staged["status"]),
             q(staged["event_type"]),
             q(staged["source"]),
@@ -241,8 +253,11 @@ def main() -> int:
             q(staged["to_name"]),
             q(staged["to_phone"]),
             q(staged["to_address"]),
+            q(staged["from_province_id"]),
             q(staged["to_province_id"]),
             q(staged["to_district_id"]),
+            q(staged["service_type_id"]),
+            q(staged["payment_type_id"]),
             q(staged["raw_uri"]),
             q(staged["raw_sha256"]),
             f"from_iso8601_timestamp({q(staged['ingest_time'])})"

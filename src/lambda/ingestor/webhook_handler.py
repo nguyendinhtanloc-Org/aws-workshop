@@ -47,6 +47,7 @@ def parse_webhook_payload(payload: dict[str, Any]) -> dict[str, Any]:
     for pascal, snake in (
         ("OrderCode", "order_code"),
         ("ClientOrderCode", "client_order_code"),
+        ("ShopID", "shop_id"),
         ("Status", "status"),
         ("Time", "updated_date"),
         ("CreatedDate", "created_date"),
@@ -59,10 +60,15 @@ def parse_webhook_payload(payload: dict[str, Any]) -> dict[str, Any]:
         ("Length", "length"),
         ("Width", "width"),
         ("Height", "height"),
+        ("ServiceTypeID", "service_type_id"),
+        ("PaymentTypeID", "payment_type_id"),
+        ("FromProvinceID", "from_province_id"),
         ("ToName", "to_name"),
         ("ToPhone", "to_phone"),
         ("ToAddress", "to_address"),
         ("ToProvince", "to_province"),
+        ("ToProvinceID", "to_province_id"),
+        ("ToDistrictID", "to_district_id"),
         ("Description", "description"),
         ("Warehouse", "warehouse"),
     ):

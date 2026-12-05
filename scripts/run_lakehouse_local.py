@@ -84,6 +84,7 @@ WHEN MATCHED AND (
     )
 ) THEN
     UPDATE SET
+        shop_id = COALESCE(s.shop_id, t.shop_id),
         status = s.status, is_terminal = s.is_terminal, delivery_attempt = s.delivery_attempt,
         phase_rank = s.phase_rank, updated_at = s.updated_at,
         delivered_at = COALESCE(s.delivered_at, t.delivered_at),
@@ -92,18 +93,23 @@ WHEN MATCHED AND (
         to_name = CASE WHEN t.is_redacted THEN t.to_name ELSE COALESCE(s.to_name, t.to_name) END,
         to_phone = CASE WHEN t.is_redacted THEN t.to_phone ELSE COALESCE(s.to_phone, t.to_phone) END,
         to_address = CASE WHEN t.is_redacted THEN t.to_address ELSE COALESCE(s.to_address, t.to_address) END,
+        from_province_id = COALESCE(s.from_province_id, t.from_province_id),
         to_province_id = COALESCE(s.to_province_id, t.to_province_id),
         to_district_id = COALESCE(s.to_district_id, t.to_district_id),
+        service_type_id = COALESCE(s.service_type_id, t.service_type_id),
+        payment_type_id = COALESCE(s.payment_type_id, t.payment_type_id),
         ingested_at = current_timestamp
 WHEN NOT MATCHED THEN
-    INSERT (order_code, client_order_code, status, is_terminal, delivery_attempt, phase_rank,
+    INSERT (order_code, client_order_code, shop_id, status, is_terminal, delivery_attempt, phase_rank,
             created_at, created_date, updated_at, delivered_at, weight, shipping_fee,
-            cod_amount, lead_time_hours, to_name, to_phone, to_address, to_province_id,
-            to_district_id, is_redacted, redacted_at, ingested_at)
-    VALUES (s.order_code, s.client_order_code, s.status, s.is_terminal, s.delivery_attempt,
+            cod_amount, lead_time_hours, to_name, to_phone, to_address, from_province_id,
+            to_province_id, to_district_id, service_type_id, payment_type_id,
+            is_redacted, redacted_at, ingested_at)
+    VALUES (s.order_code, s.client_order_code, s.shop_id, s.status, s.is_terminal, s.delivery_attempt,
             s.phase_rank, s.created_at, s.created_date, s.updated_at, s.delivered_at, s.weight,
             s.shipping_fee, s.cod_amount, s.lead_time_hours, s.to_name, s.to_phone, s.to_address,
-            s.to_province_id, s.to_district_id, false, NULL, current_timestamp)
+            s.from_province_id, s.to_province_id, s.to_district_id, s.service_type_id, s.payment_type_id,
+            false, NULL, current_timestamp)
 """)
 
 
@@ -203,6 +209,24 @@ WHEN NOT MATCHED THEN
 """)
 
 
+def _load_sql_file(filename: str, day: str | None = None) -> str:
+    raw = (ROOT / "sql" / filename).read_text(encoding="utf-8")
+    lines = [line for line in raw.splitlines() if not line.strip().startswith("--")]
+    sql = "\n".join(lines).strip().rstrip(";")
+    if day is not None:
+        day = _validate_day(day)
+        sql = sql.replace("WHERE 1 = 1", f"WHERE o.created_date = DATE '{day}'", 1)
+    return sql
+
+
+def gold_shop_kpis(day: str | None = None) -> None:
+    execute_sql(_load_sql_file("09_refresh_shop_daily_kpis.sql", day=day))
+
+
+def gold_route_kpis(day: str | None = None) -> None:
+    execute_sql(_load_sql_file("10_refresh_route_kpis.sql", day=day))
+
+
 MAINTENANCE_TABLES = (
     "iceberg.ghn_analytics.order_events",
     "iceberg.ghn_analytics.orders",
@@ -273,6 +297,8 @@ def main() -> int:
         print(f"[PASS] Silver refresh complete for {args.date}")
         if args.gold:
             gold_kpis(args.date)
+            gold_shop_kpis(args.date)
+            gold_route_kpis(args.date)
             print(f"[PASS] Gold refresh complete for {args.date}")
 
     if args.maintain:
