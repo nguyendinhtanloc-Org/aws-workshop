@@ -123,7 +123,10 @@ def test_demo_lakehouse_dataset_covers_all_lifecycle_flows() -> None:
 
 
 def test_init_lakehouse_evolves_missing_orders_redaction_columns() -> None:
+    import os
+
     executed: list[str] = []
+    bronze_bucket = os.environ.get("MINIO_BRONZE_BUCKET", "warehouse")
 
     def fake_execute(sql: str) -> list[list[str]]:
         executed.append(sql)
@@ -136,7 +139,7 @@ def test_init_lakehouse_evolves_missing_orders_redaction_columns() -> None:
         if sql == "DESCRIBE iceberg.ghn_analytics.orders":
             return [["order_code"], ["status"]]
         if sql.startswith("SHOW CREATE TABLE"):
-            return [["CREATE TABLE ... LOCATION 's3://warehouse/bronze_staging/ghn_events'"]]
+            return [[f"CREATE TABLE ... LOCATION 's3://{bronze_bucket}/bronze_staging/ghn_events'"]]
         if sql.startswith("SHOW TABLES"):
             return [["orders"]]
         return []
