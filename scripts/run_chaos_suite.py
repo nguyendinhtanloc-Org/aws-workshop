@@ -79,7 +79,7 @@ def _configure_local_env() -> dict[str, str]:
             "MINIO_ENDPOINT": os.environ.get("MINIO_ENDPOINT", "http://localhost:9000"),
             "MINIO_ACCESS_KEY": os.environ.get("MINIO_ACCESS_KEY", "admin"),
             "MINIO_SECRET_KEY": os.environ.get("MINIO_SECRET_KEY", "password123"),
-            "MINIO_BRONZE_BUCKET": os.environ.get("MINIO_BRONZE_BUCKET", "ghn-analytics-bronze"),
+            "MINIO_BRONZE_BUCKET": os.environ.get("MINIO_BRONZE_BUCKET", "warehouse"),
             "TRINO_ENDPOINT": os.environ.get("TRINO_ENDPOINT", "http://localhost:8080"),
         }
     )
@@ -165,6 +165,7 @@ STAGING_COLUMNS = (
     "event_id",
     "order_code",
     "client_order_code",
+    "shop_id",
     "status",
     "event_type",
     "source",
@@ -181,8 +182,11 @@ STAGING_COLUMNS = (
     "to_name",
     "to_phone",
     "to_address",
+    "from_province_id",
     "to_province_id",
     "to_district_id",
+    "service_type_id",
+    "payment_type_id",
     "raw_uri",
     "raw_sha256",
     "ingest_time",
@@ -191,6 +195,8 @@ STAGING_COLUMNS = (
 
 def _project_missing_bronze_events(day: str) -> int:
     """Incrementally project only Bronze events not yet in normalized_orders (fast batch)."""
+    from urllib.parse import urlsplit
+
     import boto3
     from botocore.config import Config
 
@@ -201,11 +207,16 @@ def _project_missing_bronze_events(day: str) -> int:
             "SELECT event_id FROM iceberg.bronze_staging.normalized_orders"
         )
     }
-    rows = execute_sql(
-        "SELECT event_id, source, ingest_date, ingest_time, raw_uri, raw_sha256 "
-        "FROM iceberg.bronze.ghn_events "
-        f"WHERE ingest_date >= DATE '{day}' OR event_date = DATE '{day}'"
-    )
+    try:
+        rows = execute_sql(
+            "SELECT event_id, source, ingest_date, ingest_time, raw_uri, raw_sha256 "
+            "FROM iceberg.bronze_staging.ghn_events "
+            f"WHERE ingest_date >= DATE '{day}' OR event_date = DATE '{day}'"
+        )
+    except RuntimeError as exc:
+        if "does not exist" in str(exc):
+            return 0
+        raise
     pending = [row for row in rows if str(row[0]) not in existing]
     if not pending:
         return 0
@@ -213,7 +224,7 @@ def _project_missing_bronze_events(day: str) -> int:
     endpoint = os.environ.get("MINIO_ENDPOINT", "http://localhost:9000")
     access = os.environ.get("MINIO_ACCESS_KEY", "admin")
     secret = os.environ.get("MINIO_SECRET_KEY", "password123")
-    bucket = os.environ.get("MINIO_BRONZE_BUCKET", "ghn-analytics-bronze")
+    default_bucket = os.environ.get("MINIO_BRONZE_BUCKET", "warehouse")
     s3 = boto3.client(
         "s3",
         endpoint_url=endpoint,
@@ -225,8 +236,10 @@ def _project_missing_bronze_events(day: str) -> int:
 
     value_rows: list[str] = []
     for event_id, source, ingest_date, ingest_time, raw_uri, raw_sha256 in pending:
-        key = str(raw_uri).split(f"s3://{bucket}/", 1)[-1]
-        order = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+        parsed_uri = urlsplit(str(raw_uri))
+        obj_bucket = parsed_uri.netloc or default_bucket
+        key = parsed_uri.path.lstrip("/")
+        order = json.loads(s3.get_object(Bucket=obj_bucket, Key=key)["Body"].read())
         staged = project_bronze_to_staging.project_record(
             order,
             event_id=str(event_id),
@@ -241,6 +254,7 @@ def _project_missing_bronze_events(day: str) -> int:
             q(staged["event_id"]),
             q(staged["order_code"]),
             q(staged["client_order_code"]),
+            q(staged["shop_id"]),
             q(staged["status"]),
             q(staged["event_type"]),
             q(staged["source"]),
@@ -257,8 +271,11 @@ def _project_missing_bronze_events(day: str) -> int:
             q(staged["to_name"]),
             q(staged["to_phone"]),
             q(staged["to_address"]),
+            q(staged["from_province_id"]),
             q(staged["to_province_id"]),
             q(staged["to_district_id"]),
+            q(staged["service_type_id"]),
+            q(staged["payment_type_id"]),
             q(staged["raw_uri"]),
             q(staged["raw_sha256"]),
             f"from_iso8601_timestamp({q(staged['ingest_time'])})"
@@ -286,6 +303,8 @@ def _refresh_lakehouse(day: str, *, with_gold: bool = True) -> None:
     run_lakehouse_local.silver_orders(day)
     if with_gold:
         run_lakehouse_local.gold_kpis(day)
+        run_lakehouse_local.gold_shop_kpis(day)
+        run_lakehouse_local.gold_route_kpis(day)
 
 
 def _dlq_depth(runtime: dict[str, Any]) -> int:
@@ -476,7 +495,7 @@ def run_tc03(runtime: dict[str, Any], run_id: str, day: str) -> dict[str, Any]:
     stats_first, stats_second = _ingest_webhook_events(
         runtime, [delivered_event, stale_delivering_event], source_tag="chaos_tc03"
     )
-    _refresh_lakehouse(day, with_gold=False)
+    _refresh_lakehouse(day, with_gold=True)
     dlq_after = _dlq_depth(runtime)
 
     ddb_item = runtime["orders_table"].get_item(

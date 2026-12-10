@@ -27,13 +27,35 @@ _SQL_DIR = Path(__file__).resolve().parents[2] / "sql"
 
 
 def _load_athena_sql(filename: str) -> str:
-    """Read a SQL file and strip the local Trino `iceberg.` catalog prefix for Athena."""
+    """Read a SQL file, strip local Trino prefix, and inject rolling partition pruning."""
     raw = (_SQL_DIR / filename).read_text(encoding="utf-8")
     lines = [line for line in raw.splitlines() if not line.strip().startswith("--")]
     sql = "\n".join(lines).strip().rstrip(";")
-    return sql.replace("iceberg.ghn_analytics.", "ghn_analytics.").replace(
+    sql = sql.replace("iceberg.ghn_analytics.", "ghn_analytics.").replace(
         "iceberg.bronze_staging.", "bronze_staging."
     )
+    window = "current_date - INTERVAL '14' DAY"
+    if "WHERE 1 = 1" in sql:
+        sql = sql.replace("WHERE 1 = 1", f"WHERE o.created_date >= {window}", 1)
+    elif "FROM bronze_staging.normalized_orders n" in sql:
+        sql = sql.replace(
+            "FROM bronze_staging.normalized_orders n",
+            f"FROM bronze_staging.normalized_orders n WHERE n.created_date >= {window}",
+            1,
+        )
+    elif "FROM bronze_staging.normalized_orders" in sql:
+        sql = sql.replace(
+            "FROM bronze_staging.normalized_orders",
+            f"FROM bronze_staging.normalized_orders WHERE created_date >= {window}",
+            1,
+        )
+    elif "FROM ghn_analytics.orders\n        GROUP BY created_date" in sql:
+        sql = sql.replace(
+            "FROM ghn_analytics.orders\n        GROUP BY created_date",
+            f"FROM ghn_analytics.orders\n        WHERE created_date >= {window}\n        GROUP BY created_date",
+            1,
+        )
+    return sql
 
 
 class AnalyticsStack(Stack):

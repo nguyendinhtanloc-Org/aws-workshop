@@ -236,7 +236,7 @@ def run_demo() -> None:
         "event_date": "2026-11-23",
         "event_time": current_item["updated_at"],
         "ingest_date": "2026-11-23",
-        "raw_uri": f"s3://ghn-analytics-bronze/raw/2026-11-23_{order_code}.json",
+        "raw_uri": f"s3://warehouse/bronze_staging/raw/2026-11-23_{order_code}.json",
         "parquet_format": "Apache Iceberg v2 / Columnar Parquet / Snappy compressed",
         "partition": "day(ingest_time) = 2026-11-23",
     }

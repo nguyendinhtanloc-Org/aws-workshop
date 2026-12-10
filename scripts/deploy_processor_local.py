@@ -136,7 +136,7 @@ def main() -> None:
     sys.path.insert(0, str(ROOT / "src"))
     sys.path.insert(0, str(ROOT / "src/lambda/processor"))
     from bronze import prepare_table
-    prepare_table(os.environ.get("MINIO_BRONZE_BUCKET", "ghn-analytics-bronze"))
+    prepare_table(os.environ.get("MINIO_BRONZE_BUCKET", "warehouse"))
 
     # Keep the local arch-specific build separate from build/lambda-processor (CDK ARM64).
     package = build(f"lambda-processor-local-{arch}", ROOT / "src/lambda/processor", arch=arch)
@@ -180,7 +180,7 @@ def main() -> None:
             "MINIO_ENDPOINT": "http://minio:9000",
             "MINIO_ACCESS_KEY": os.environ.get("MINIO_ACCESS_KEY", "admin"),
             "MINIO_SECRET_KEY": os.environ.get("MINIO_SECRET_KEY", "password123"),
-            "MINIO_BRONZE_BUCKET": os.environ.get("MINIO_BRONZE_BUCKET", "ghn-analytics-bronze"),
+            "MINIO_BRONZE_BUCKET": os.environ.get("MINIO_BRONZE_BUCKET", "warehouse"),
             "TRINO_ENDPOINT": "http://trino:8080",
             "BRONZE_ICEBERG_TABLE": os.environ.get("BRONZE_ICEBERG_TABLE", "ghn_events"),
         }},

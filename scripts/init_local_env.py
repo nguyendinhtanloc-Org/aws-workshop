@@ -60,7 +60,7 @@ def init_s3():
     )
     from botocore.exceptions import ClientError
 
-    for bucket in dict.fromkeys(("warehouse", os.environ.get("MINIO_BRONZE_BUCKET", "ghn-analytics-bronze"))):
+    for bucket in dict.fromkeys(("warehouse", os.environ.get("MINIO_BRONZE_BUCKET", "warehouse"))):
         try:
             s3_minio.head_bucket(Bucket=bucket)
         except ClientError as exc:

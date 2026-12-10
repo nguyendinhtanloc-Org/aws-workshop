@@ -78,7 +78,7 @@ def main() -> int:
         os.environ.setdefault("MINIO_ENDPOINT", "http://localhost:9000")
         os.environ.setdefault("MINIO_ACCESS_KEY", "admin")
         os.environ.setdefault("MINIO_SECRET_KEY", "password123")
-        os.environ.setdefault("MINIO_BRONZE_BUCKET", "ghn-analytics-bronze")
+        os.environ.setdefault("MINIO_BRONZE_BUCKET", "warehouse")
         os.environ.setdefault("TRINO_ENDPOINT", "http://localhost:8080")
 
     ok = True
@@ -124,8 +124,13 @@ def main() -> int:
             region_name="us-east-1",
             config=Config(s3={"addressing_style": "path"}),
         )
-        keys = [x["Key"] for x in s3.list_objects_v2(Bucket=bronze).get("Contents", [])]
-        ok &= check("MinIO Bronze raw object", bool(keys), bronze)
+        keys = [
+            x["Key"]
+            for x in s3.list_objects_v2(Bucket=bronze, Prefix="bronze_staging/raw/").get(
+                "Contents", []
+            )
+        ]
+        ok &= check("MinIO Bronze raw object", bool(keys), f"s3://{bronze}/bronze_staging/raw/")
 
     print(f"Smoke test {'PASSED' if ok else 'FAILED'} for order {code}")
     return 0 if ok else 1

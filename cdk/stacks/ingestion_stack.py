@@ -104,6 +104,8 @@ class IngestionStack(Stack):
             sort_key=dynamodb.Attribute(name="sk", type=dynamodb.AttributeType.STRING),
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
             point_in_time_recovery=True,
+            time_to_live_attribute="ttl",
+            encryption=dynamodb.TableEncryption.AWS_MANAGED,
             removal_policy=RemovalPolicy.RETAIN,
         )
         self.webhook_secret = secretsmanager.Secret(self, "WebhookSecret")
@@ -117,6 +119,7 @@ class IngestionStack(Stack):
             "WebhookReceiver",
             code_path="build/lambda-ingestor",
             handler="webhook_handler.lambda_handler",
+            reserved_concurrent_executions=10,
             log_retention=base.log_retention,
             environment={
                 **shared,
@@ -130,7 +133,16 @@ class IngestionStack(Stack):
         )
         self.webhook_secret.grant_read(self.webhook)
         self.ghn_secret.grant_read(self.webhook)
-        self.api = apigateway.LambdaRestApi(self, "WebhookApi", handler=self.webhook, proxy=False)
+        self.api = apigateway.LambdaRestApi(
+            self,
+            "WebhookApi",
+            handler=self.webhook,
+            proxy=False,
+            deploy_options=apigateway.StageOptions(
+                throttling_rate_limit=100,
+                throttling_burst_limit=200,
+            ),
+        )
         self.api.root.add_resource("webhook").add_method("POST")
         self.reconciler = PipelineLambdaFunction(
             self,

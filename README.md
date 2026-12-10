@@ -71,9 +71,10 @@ Môi trường local dùng **LocalStack** (`:4566`), **MinIO** (`:9000` / consol
 cp .env.example .env
 docker compose up -d
 
-# Khởi tạo bucket/bảng/queue trên LocalStack + MinIO và bảng Iceberg trên Trino
+# Khởi tạo bucket/bảng/queue trên LocalStack + MinIO, bảng Iceberg và danh mục Star Schema trên Trino
 python3 scripts/init_local_env.py
 python3 scripts/init_lakehouse_local.py
+python3 scripts/sync_dimensions.py --target local
 python3 scripts/validate_local_env.py
 
 # Chạy smoke test tự động (Webhook giả -> SQS FIFO -> Processor -> DynamoDB + MinIO Bronze)
