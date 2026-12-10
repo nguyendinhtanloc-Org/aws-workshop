@@ -253,6 +253,7 @@ def prune_quarantine(days: int = 30) -> None:
 
 MAINTENANCE_TABLES = (
     "iceberg.bronze_staging.normalized_orders",
+    "iceberg.bronze_staging.quarantine_records",
     "iceberg.ghn_analytics.order_events",
     "iceberg.ghn_analytics.orders",
     "iceberg.ghn_analytics.delivery_kpis",

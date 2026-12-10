@@ -248,8 +248,8 @@ class AnalyticsStack(Stack):
         )
 
     def _athena_step(self, step_id: str, query_string: str) -> tasks.AthenaStartQueryExecution:
-        """Create a synchronous Athena v3 query step inside Step Functions."""
-        return tasks.AthenaStartQueryExecution(
+        """Create a synchronous Athena v3 query step with transient-error retry."""
+        step = tasks.AthenaStartQueryExecution(
             self,
             step_id,
             query_string=query_string,
@@ -259,6 +259,17 @@ class AnalyticsStack(Stack):
             ),
             integration_pattern=sfn.IntegrationPattern.RUN_JOB,
         )
+        step.add_retry(
+            errors=[
+                "Athena.TooManyRequestsException",
+                "Athena.InternalServerException",
+                "States.TaskFailed",
+            ],
+            interval=Duration.seconds(10),
+            max_attempts=2,
+            backoff_rate=2.0,
+        )
+        return step
 
     def _grant_athena_permissions(
         self, grantee: iam.IGrantable, base: BaseStack

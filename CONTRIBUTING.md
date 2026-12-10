@@ -18,7 +18,7 @@ Không đặt tên file theo tên cá nhân (`member1_...`, `loc_...`), theo s�
 - `init_*.py`: Khởi tạo hạ tầng, bucket, queue hoặc bảng lần đầu (`init_local_env.py`, `init_lakehouse_local.py`).
 - `build_*.py` / `deploy_*.py`: Đóng gói và triển khai (`build_lambdas.py`, `deploy_processor_local.py`).
 - `serve_*.py` / `run_*.py` / `project_*.py`: Khởi chạy server hoặc job xử lý dữ liệu (`serve_webhook_local.py`, `run_processor_local.py`, `run_lakehouse_local.py`, `project_bronze_to_staging.py`).
-- `demo_*.py` / `simulate_*.py` / `*_demo_order.py`: Sinh dữ liệu giả lập hoặc thao tác đơn mẫu staging (`demo_webhook.py`, `demo_state_machine.py`, `simulate_webhook.py`, `create_demo_order.py`).
+- `demo_*.py` / `simulate_*.py` / `ghn_order_cli.py`: Sinh dữ liệu giả lập hoặc thao tác đơn mẫu staging (`demo_webhook.py`, `demo_state_machine.py`, `simulate_webhook.py`, `ghn_order_cli.py`).
 - `validate_*.py` / `verify_*.py` / `smoke_*.py` / `inspect_*.py`: Kiểm tra môi trường, kiểm thử luồng và quan sát dữ liệu (`validate_local_env.py`, `validate_lakehouse.py`, `smoke_local_pipeline.py`, `verify_webhook_replay.py`, `inspect_local_data.py`).
 
 ### 2.2. Trong `sql/` — Đặt theo `<số_thứ_tự_2_chữ_số>_<hành_động>_<đối_tượng>.sql`
