@@ -58,14 +58,19 @@ flowchart TD
 
 | Tầng | Lưu trữ | Nguồn sự thật cho | Vòng đời (Retention) |
 |---|---|---|---|
-| **Raw** | S3 `raw/` | Sao lưu nguyên vẹn mọi payload Webhook, Master Data và Reconciliation | 30 ngày nóng → Glacier, hết hạn sau 365 ngày |
+| **Raw** | S3 `<stack>-raw-<account>` (`raw/`) | Sao lưu nguyên vẹn mọi payload Webhook, Master Data, Reconciliation và DLQ Quarantine | 30 ngày nóng → Glacier, hết hạn sau 365 ngày |
 | **Bronze** | S3 / MinIO `s3://warehouse/bronze_staging/raw/` + `iceberg.bronze_staging.ghn_events` | Chỉ mục sự kiện bất biến kèm cột cuối `raw_uri` trỏ về JSON gốc và mã băm `raw_sha256` | 90 ngày |
-| **Quarantine** | Iceberg `bronze_staging.quarantine_records` | Cách ly bản ghi lỗi kiểu dữ liệu, ngoài ngưỡng hoặc sai trạng thái kèm `failed_rules`, `error_detail`, `raw_uri` | 90 ngày |
-| **Staging** | Iceberg `bronze_staging.normalized_orders` | Bản ghi phẳng đã chuẩn hóa kiểu dữ liệu và tính toán vòng đời | Lớp trung gian làm mới idempotent |
-| **Silver** | Iceberg `ghn_analytics.order_events` & `orders` | Lịch sử chuyển trạng thái (append-only) và trạng thái hiện hành của đơn | Không giới hạn |
-| **Gold** | Iceberg `ghn_analytics.delivery_kpis` | Chỉ số KPI vận hành tổng hợp theo ngày (không chứa PII) | Không giới hạn |
+| **Quarantine** | Iceberg `bronze_staging.quarantine_records` | Cách ly bản ghi lỗi kiểu dữ liệu, ngoài ngưỡng hoặc sai trạng thái kèm `failed_rules`, `error_detail`, `raw_uri` | 30 ngày (tự dọn 02:00 ICT; bản gốc còn trên S3 Raw 365 ngày) |
+| **Staging** | Iceberg `bronze_staging.normalized_orders` | Bản ghi phẳng 28 cột chuẩn hóa kiểu dữ liệu và vòng đời làm đầu vào SQL `MERGE` | 7 ngày (tự dọn 02:00 ICT) |
+| **Silver** | Iceberg `ghn_analytics.order_events` & `orders` (+ View `orders_masked`) | Lịch sử chuyển trạng thái (append-only) và trạng thái hiện hành của đơn | Không giới hạn (`OPTIMIZE`/`VACUUM` 02:00 ICT) |
+| **Dimensions** | Iceberg `dim_shops`, `dim_provinces`, `dim_services` | Master Data đa shop, tỉnh/vùng Bắc–Trung–Nam và ngưỡng SLA | Đồng bộ idempotent qua `scripts/sync_dimensions.py` |
+| **Gold** | Iceberg `delivery_kpis`, `shop_daily_kpis`, `route_kpis` | KPI vận hành & SLA Compliance % theo ngày, shop và tuyến tỉnh (0 PII) | Không giới hạn (`OPTIMIZE`/`VACUUM` 02:00 ICT) |
 | **Serving** | DynamoDB `orders` | Tra cứu nhanh 1 đơn hàng theo mã đơn (`pk = ORDER#<code>`) | Không giới hạn |
-| **Failed** | SQS DLQ | Mọi bản ghi lỗi chờ kiểm tra nguyên nhân và đẩy lại qua `scripts/replay_dlq.py` | 14 ngày |
+| **Failed (SQS DLQ)** | `WebhookDLQ`, `ProcessingDLQ`, `IngestDLQ` | Bản ghi lỗi chờ replay trong 24h (tối đa 3 lần) hoặc `--quarantine` sang S3 | 14 ngày trên SQS → archive S3 Glacier 365 ngày |
+
+> **Đối chiếu Bucket giữa AWS và Local Docker:**
+> - Trên **AWS (`BaseStack`)** chỉ có **2 bucket dữ liệu chính**: `<stack>-raw-<account>` (JSON thô + quarantine) và `<stack>-curated-<account>` (toàn bộ bảng Iceberg Staging/Silver/Dim/Gold), cộng thêm 1 bucket tạm cho kết quả Athena.
+> - Ở **Local Docker**: LocalStack giữ `ghn-analytics-local-raw` (backup Webhook), còn MinIO dùng `warehouse` (`MINIO_BRONZE_BUCKET=warehouse`) chứa toàn bộ `bronze_staging/` và `ghn_analytics/`.
 
 Quy tắc cốt lõi: **Không bao giờ làm rơi bản ghi (zero silent drop)**. Bản ghi lỗi cấu trúc hoặc lỗi ghi đều được giữ lại ở SQS / DLQ kèm lý do cụ thể.
 
@@ -116,10 +121,10 @@ Mặc định `BaseStack` **không khởi tạo VPC/NAT Gateway** (`with_vpc=Fal
 
 - **Đã hoàn thành trong repo**:
   - Toàn bộ 5 stack CDK (`Base`, `Ingestion`, `Processing`, `Analytics`, `Monitoring`); đã gỡ bỏ hoàn toàn Kinesis Data Streams, Firehose và Glue Spark khỏi hạ tầng.
-  - Luồng Webhook Receiver, Reconciler (kèm Fencing Lease + `business_hash`), Processor Two-Level State Machine và lưu trữ Bronze Iceberg.
-  - Bộ SQL & runner Lakehouse hoàn chỉnh cho `bronze_staging` → `silver.order_events` → `silver.orders` → `gold.delivery_kpis` và View che mờ PII `orders_masked`.
+  - Luồng Webhook Receiver, Reconciler (kèm Fencing Lease + `business_hash`), Processor Two-Level State Machine và `BronzeProjector` Lambda kèm `quarantine_records`.
+  - Bộ SQL & Step Functions tự động hóa hoàn chỉnh: `LakehouseCurationStateMachine` (mỗi giờ phút `:15`, né 02:00 ICT) cho `bronze_staging` → Silver → 3 bảng Gold (`delivery_kpis`, `shop_daily_kpis`, `route_kpis`) kết hợp 3 bảng Star Schema Dimensions (`dim_shops`, `dim_provinces`, `dim_services`), và `LakehouseMaintenanceStateMachine` (02:00 ICT) dọn `normalized_orders` (> 7 ngày), `quarantine_records` (> 30 ngày) và chạy `OPTIMIZE`/`VACUUM` toàn bộ Silver & Gold.
+  - CloudWatch Dashboard `GHN-Pipeline-Ops` kèm 8 Alarms (gồm cả 2 Alarm giám sát Step Functions) nối SNS Alert và Monthly Budget.
 - **Hạng mục mở rộng tiếp theo trên AWS**:
-  - Đóng gói AWS Step Functions tự động hóa lịch chạy chuỗi SQL Athena (`02` → `03` → Gold → `04_maintenance.sql`).
   - Xuất cấu hình bảng biểu Amazon QuickSight thành mã nguồn khi kết nối tài khoản BI.
 
 ---

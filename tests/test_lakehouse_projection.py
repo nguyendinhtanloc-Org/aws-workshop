@@ -478,8 +478,11 @@ def test_maintenance_sql_and_local_pruning_cover_staging_and_gold() -> None:
     maint_sql = (ROOT / "sql" / "04_maintenance.sql").read_text(encoding="utf-8")
     assert "DELETE FROM bronze_staging.normalized_orders" in maint_sql
     assert "INTERVAL '7' DAY" in maint_sql
+    assert "DELETE FROM bronze_staging.quarantine_records" in maint_sql
+    assert "INTERVAL '30' DAY" in maint_sql
     for table in (
         "bronze_staging.normalized_orders",
+        "bronze_staging.quarantine_records",
         "ghn_analytics.orders",
         "ghn_analytics.order_events",
         "ghn_analytics.delivery_kpis",
@@ -491,17 +494,23 @@ def test_maintenance_sql_and_local_pruning_cover_staging_and_gold() -> None:
 
     analytics_src = (ROOT / "cdk" / "stacks" / "analytics_stack.py").read_text(encoding="utf-8")
     assert "PruneBronzeStaging" in analytics_src
+    assert "PruneQuarantineRecords" in analytics_src
     assert "ghn_analytics.shop_daily_kpis" in analytics_src
     assert "ghn_analytics.route_kpis" in analytics_src
 
     executed: list[str] = []
     with patch.object(run_lakehouse_local, "execute_sql", side_effect=lambda s: (executed.append(s), [])[1]):
         run_lakehouse_local.prune_staging(7)
-    assert len(executed) == 1
+        run_lakehouse_local.prune_quarantine(30)
+    assert len(executed) == 2
     assert "DELETE FROM iceberg.bronze_staging.normalized_orders" in executed[0]
     assert "INTERVAL '7' DAY" in executed[0]
+    assert "DELETE FROM iceberg.bronze_staging.quarantine_records" in executed[1]
+    assert "INTERVAL '30' DAY" in executed[1]
     with pytest.raises(ValueError):
         run_lakehouse_local.prune_staging(0)
+    with pytest.raises(ValueError):
+        run_lakehouse_local.prune_quarantine(0)
 
 
 def test_replay_dlq_quarantine_archives_poison_pill_to_s3() -> None:
@@ -531,4 +540,15 @@ def test_replay_dlq_quarantine_archives_poison_pill_to_s3() -> None:
     assert body["message_id"] == "msg-poison-01"
     assert body["reason"] == "malformed_json_quarantined"
     assert body["raw_body"] == "{not valid json"
+
+
+def test_ghn_order_cli_supports_create_update_cancel_dry_run() -> None:
+    import ghn_order_cli
+
+    payload = ghn_order_cli.build_payload(1, "DEMO-UNIT-01")
+    assert payload["client_order_code"] == "DEMO-UNIT-01"
+    assert payload["service_type_id"] == 2
+    assert ghn_order_cli.main(["create", "--dry-run"]) == 0
+    assert ghn_order_cli.main(["update", "--order-code", "DEMO1", "--note", "hi", "--dry-run"]) == 0
+    assert ghn_order_cli.main(["cancel", "--order-codes", "DEMO1", "--reason", "done", "--dry-run"]) == 0
 

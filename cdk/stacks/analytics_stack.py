@@ -184,9 +184,18 @@ class AnalyticsStack(Stack):
             "DELETE FROM bronze_staging.normalized_orders "
             "WHERE ingest_time < current_timestamp - INTERVAL '7' DAY",
         )
-        maintenance_steps: list[tasks.AthenaStartQueryExecution] = [prune_staging]
+        prune_quarantine = self._athena_step(
+            "PruneQuarantineRecords",
+            "DELETE FROM bronze_staging.quarantine_records "
+            "WHERE ingest_time < current_timestamp - INTERVAL '30' DAY",
+        )
+        maintenance_steps: list[tasks.AthenaStartQueryExecution] = [
+            prune_staging,
+            prune_quarantine,
+        ]
         for step_prefix, table_name in (
             ("Staging", "bronze_staging.normalized_orders"),
+            ("Quarantine", "bronze_staging.quarantine_records"),
             ("Orders", "ghn_analytics.orders"),
             ("OrderEvents", "ghn_analytics.order_events"),
             ("DeliveryKpis", "ghn_analytics.delivery_kpis"),
