@@ -177,8 +177,10 @@ class IngestionStack(Stack):
         )
         self.recon_schedule.add_target(targets.LambdaFunction(self.reconciler))
         CfnOutput(self, "WebhookUrl", value=self.api.url + "webhook")
+        CfnOutput(self, "WebhookSecretArn", value=self.webhook_secret.secret_arn)
         CfnOutput(self, "WebhookQueueUrl", value=self.webhook_queue.queue_url)
         CfnOutput(self, "WebhookQueueArn", value=self.webhook_queue.queue_arn)
+        CfnOutput(self, "WebhookDLQUrl", value=self.webhook_dlq.queue_url)
         CfnOutput(self, "ReconcilerName", value=self.reconciler.function_name)
 
         CfnOutput(self, "MasterDataFunctionName", value=self.master_data.function_name)

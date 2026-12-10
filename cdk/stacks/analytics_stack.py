@@ -179,27 +179,47 @@ class AnalyticsStack(Stack):
         )
 
         # --- Step Functions: Daily Iceberg maintenance (02:00 ICT) -----------
-        optimize_orders = self._athena_step(
-            "OptimizeOrders",
-            "OPTIMIZE ghn_analytics.orders REWRITE DATA USING BIN_PACK",
+        prune_staging = self._athena_step(
+            "PruneBronzeStaging",
+            "DELETE FROM bronze_staging.normalized_orders "
+            "WHERE ingest_time < current_timestamp - INTERVAL '7' DAY",
         )
-        optimize_events = self._athena_step(
-            "OptimizeOrderEvents",
-            "OPTIMIZE ghn_analytics.order_events REWRITE DATA USING BIN_PACK",
+        prune_quarantine = self._athena_step(
+            "PruneQuarantineRecords",
+            "DELETE FROM bronze_staging.quarantine_records "
+            "WHERE ingest_time < current_timestamp - INTERVAL '30' DAY",
         )
-        vacuum_orders = self._athena_step("VacuumOrders", "VACUUM ghn_analytics.orders")
-        vacuum_events = self._athena_step(
-            "VacuumOrderEvents", "VACUUM ghn_analytics.order_events"
-        )
+        maintenance_steps: list[tasks.AthenaStartQueryExecution] = [
+            prune_staging,
+            prune_quarantine,
+        ]
+        for step_prefix, table_name in (
+            ("Staging", "bronze_staging.normalized_orders"),
+            ("Quarantine", "bronze_staging.quarantine_records"),
+            ("Orders", "ghn_analytics.orders"),
+            ("OrderEvents", "ghn_analytics.order_events"),
+            ("DeliveryKpis", "ghn_analytics.delivery_kpis"),
+            ("ShopDailyKpis", "ghn_analytics.shop_daily_kpis"),
+            ("RouteKpis", "ghn_analytics.route_kpis"),
+        ):
+            maintenance_steps.append(
+                self._athena_step(
+                    f"Optimize{step_prefix}",
+                    f"OPTIMIZE {table_name} REWRITE DATA USING BIN_PACK",
+                )
+            )
+            maintenance_steps.append(
+                self._athena_step(f"Vacuum{step_prefix}", f"VACUUM {table_name}")
+            )
+
+        chain = sfn.Chain.start(maintenance_steps[0])
+        for nxt in maintenance_steps[1:]:
+            chain = chain.next(nxt)
 
         self.maintenance_state_machine = sfn.StateMachine(
             self,
             "LakehouseMaintenanceStateMachine",
-            definition_body=sfn.DefinitionBody.from_chainable(
-                optimize_orders.next(optimize_events)
-                .next(vacuum_orders)
-                .next(vacuum_events)
-            ),
+            definition_body=sfn.DefinitionBody.from_chainable(chain),
             timeout=Duration.minutes(30),
         )
         self._grant_athena_permissions(self.maintenance_state_machine, base)
@@ -228,8 +248,8 @@ class AnalyticsStack(Stack):
         )
 
     def _athena_step(self, step_id: str, query_string: str) -> tasks.AthenaStartQueryExecution:
-        """Create a synchronous Athena v3 query step inside Step Functions."""
-        return tasks.AthenaStartQueryExecution(
+        """Create a synchronous Athena v3 query step with transient-error retry."""
+        step = tasks.AthenaStartQueryExecution(
             self,
             step_id,
             query_string=query_string,
@@ -239,6 +259,17 @@ class AnalyticsStack(Stack):
             ),
             integration_pattern=sfn.IntegrationPattern.RUN_JOB,
         )
+        step.add_retry(
+            errors=[
+                "Athena.TooManyRequestsException",
+                "Athena.InternalServerException",
+                "States.TaskFailed",
+            ],
+            interval=Duration.seconds(10),
+            max_attempts=2,
+            backoff_rate=2.0,
+        )
+        return step
 
     def _grant_athena_permissions(
         self, grantee: iam.IGrantable, base: BaseStack

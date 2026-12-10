@@ -118,7 +118,8 @@ Chi tiết nối với tài khoản GHN Staging thật xem tại [docs/local-web
 | Nhóm | Script | Chức năng |
 |---|---|---|
 | **Khởi tạo** | `init_local_env.py` | Tạo S3, DynamoDB, SQS trên LocalStack và bucket trên MinIO. |
-| | `init_lakehouse_local.py` | Chạy `sql/06_create_local_lakehouse.sql` tạo bảng Iceberg local qua Trino. |
+| | `init_lakehouse_local.py` | Chạy `sql/06_create_local_lakehouse.sql` tạo & migrate bảng Iceberg local qua Trino. |
+| | `sync_dimensions.py` | Đồng bộ idempotent 3 bảng Star Schema (`dim_shops`, `dim_provinces`, `dim_services`) trên Local Trino hoặc AWS Athena. |
 | **Triển khai** | `build_lambdas.py` | Đóng gói thư viện và mã nguồn cho Ingestor & Processor Lambda. |
 | | `deploy_processor_local.py` | Triển khai Processor Lambda vào LocalStack gắn với SQS FIFO. |
 | **Chạy dịch vụ** | `serve_webhook_local.py` | Chạy HTTP server nhận callback GHN tại `127.0.0.1:8000/webhook/ghn`. |
@@ -127,9 +128,10 @@ Chi tiết nối với tài khoản GHN Staging thật xem tại [docs/local-web
 | | `run_lakehouse_local.py` | Chạy `MERGE INTO` cập nhật bảng Silver (`order_events`, `orders`) và Gold (`delivery_kpis`). |
 | **Giả lập & Demo** | `demo_webhook.py` | Bắn nhanh 1 sự kiện webhook giả vào LocalStack (không cần internet/token). |
 | | `demo_state_machine.py` | Minh họa trực quan Two-Level State Machine (giao lại lần 2, chống ghi đè). |
-| | `demo_lakehouse_dataset.py` | Nạp bộ đơn mẫu đa trạng thái vào Bronze → Silver → Gold để demo đầy đủ KPI. |
-| | `simulate_webhook.py` | Bộ sinh 10.000 đơn mẫu kèm kịch bản lệch đồng hồ và sai thứ tự. |
-| | `create_demo_order.py` / `update_demo_order.py` / `cancel_demo_order.py` | Tạo, sửa, hủy đơn thật trên GHN Staging API. |
+| | `demo_lakehouse_dataset.py` | Nạp bộ đơn mẫu đa trạng thái vào Bronze → Silver → Gold để demo nhanh. |
+| | `generate_realistic_dataset.py` | Sinh bộ dữ liệu lịch sử 60 ngày (~13.600 đơn / ~30.000 events) đa shop, đa tuyến có mùa vụ & SLA. |
+| | `simulate_webhook.py` | Bộ sinh đơn & bắn webhook đa shop (`--multi-shop`) kèm kịch bản lệch đồng hồ và sai thứ tự. |
+| | `ghn_order_cli.py` | CLI hợp nhất (`create \| update \| cancel`) tạo, sửa, hủy đơn thật trên GHN Staging API. |
 | **Kiểm tra** | `validate_local_env.py` | Kiểm tra sức khỏe toàn bộ container và tài nguyên local. |
 | | `validate_lakehouse.py` | Kiểm tra tính đúng đắn dữ liệu từ Staging → Silver → Gold cho 1 mã đơn. |
 | | `validate_contract_fixtures.py` | Kiểm tra cấu trúc JSON mẫu trong `fixtures/ghn/`. |
@@ -137,13 +139,13 @@ Chi tiết nối với tài khoản GHN Staging thật xem tại [docs/local-web
 | | `verify_webhook_replay.py` | Kiểm thử E2E bắn lặp webhook qua tunnel và xác minh toàn bộ Lakehouse. |
 | | `run_chaos_suite.py` | Chạy bộ 6 kịch bản Chaos Test (`TC-01` → `TC-06`) kiểm chứng bất biến toàn luồng. |
 | | `reconcile_pipeline.py` | Đối soát số lượng, trạng thái và MD5 checksum xuyên suốt 3 lớp Source → DynamoDB → Iceberg. |
-| | `verify_bi_kpis.py` | Kiểm chứng 4 KPI BI trên `delivery_kpis`/`orders_masked`, quét rò rỉ PII và xuất CSV/HTML. |
+| | `verify_bi_kpis.py` | Kiểm chứng 7 KPI BI (gồm Shop Leaderboard, Route Heatmap, SLA %) trên 3 bảng Gold/`orders_masked`, quét 0 PII và xuất CSV/HTML. |
 | | `inspect_local_data.py` | Xem trực tiếp dữ liệu đang lưu trong S3 Raw, DynamoDB và SQS LocalStack. |
 | | `test_api.py` | Thăm dò chỉ đọc (read-only) các endpoint GHN bằng token trong `.env`. |
 | **Bảo mật PII** | `scan_pii.py` | Quét tĩnh chống rò rỉ PII trong Gold SQL, BI SQL, fixtures và log Lambda. |
 | | `redact_order.py` | Thực thi quyền được xóa (Right-to-be-Forgotten) trên DynamoDB & Iceberg (`--apply`). |
 | **Vận hành AWS** | `validate_env.py` | Kiểm tra biến môi trường trước khi deploy AWS CDK. |
-| | `replay_dlq.py` | Đẩy lại bản ghi lỗi từ DLQ về SQS FIFO (hỗ trợ `--dry-run`). |
+| | `replay_dlq.py` | Đẩy lại bản ghi lỗi từ DLQ về SQS FIFO (`--dry-run`) hoặc cách ly poison-pill sang S3 (`--quarantine`). |
 | | `backfill.py` | Nạp bù dữ liệu lịch sử cho danh sách mã đơn chỉ định. |
 
 ---

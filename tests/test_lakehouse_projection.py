@@ -123,7 +123,10 @@ def test_demo_lakehouse_dataset_covers_all_lifecycle_flows() -> None:
 
 
 def test_init_lakehouse_evolves_missing_orders_redaction_columns() -> None:
+    import os
+
     executed: list[str] = []
+    bronze_bucket = os.environ.get("MINIO_BRONZE_BUCKET", "warehouse")
 
     def fake_execute(sql: str) -> list[list[str]]:
         executed.append(sql)
@@ -136,7 +139,7 @@ def test_init_lakehouse_evolves_missing_orders_redaction_columns() -> None:
         if sql == "DESCRIBE iceberg.ghn_analytics.orders":
             return [["order_code"], ["status"]]
         if sql.startswith("SHOW CREATE TABLE"):
-            return [["CREATE TABLE ... LOCATION 's3://warehouse/bronze_staging/ghn_events'"]]
+            return [[f"CREATE TABLE ... LOCATION 's3://{bronze_bucket}/bronze_staging/ghn_events'"]]
         if sql.startswith("SHOW TABLES"):
             return [["orders"]]
         return []
@@ -469,4 +472,83 @@ def test_simulate_webhook_emits_multi_shop_and_route_fields() -> None:
         assert ev["ServiceTypeID"] == 1
         assert ev["ToProvinceID"] in simulate_webhook.PROVINCE_ID_BY_NAME.values()
         assert ev["PaymentTypeID"] in (1, 2)
+
+
+def test_maintenance_sql_and_local_pruning_cover_staging_and_gold() -> None:
+    maint_sql = (ROOT / "sql" / "04_maintenance.sql").read_text(encoding="utf-8")
+    assert "DELETE FROM bronze_staging.normalized_orders" in maint_sql
+    assert "INTERVAL '7' DAY" in maint_sql
+    assert "DELETE FROM bronze_staging.quarantine_records" in maint_sql
+    assert "INTERVAL '30' DAY" in maint_sql
+    for table in (
+        "bronze_staging.normalized_orders",
+        "bronze_staging.quarantine_records",
+        "ghn_analytics.orders",
+        "ghn_analytics.order_events",
+        "ghn_analytics.delivery_kpis",
+        "ghn_analytics.shop_daily_kpis",
+        "ghn_analytics.route_kpis",
+    ):
+        assert f"OPTIMIZE {table}" in maint_sql
+        assert f"VACUUM {table}" in maint_sql
+
+    analytics_src = (ROOT / "cdk" / "stacks" / "analytics_stack.py").read_text(encoding="utf-8")
+    assert "PruneBronzeStaging" in analytics_src
+    assert "PruneQuarantineRecords" in analytics_src
+    assert "ghn_analytics.shop_daily_kpis" in analytics_src
+    assert "ghn_analytics.route_kpis" in analytics_src
+
+    executed: list[str] = []
+    with patch.object(run_lakehouse_local, "execute_sql", side_effect=lambda s: (executed.append(s), [])[1]):
+        run_lakehouse_local.prune_staging(7)
+        run_lakehouse_local.prune_quarantine(30)
+    assert len(executed) == 2
+    assert "DELETE FROM iceberg.bronze_staging.normalized_orders" in executed[0]
+    assert "INTERVAL '7' DAY" in executed[0]
+    assert "DELETE FROM iceberg.bronze_staging.quarantine_records" in executed[1]
+    assert "INTERVAL '30' DAY" in executed[1]
+    with pytest.raises(ValueError):
+        run_lakehouse_local.prune_staging(0)
+    with pytest.raises(ValueError):
+        run_lakehouse_local.prune_quarantine(0)
+
+
+def test_replay_dlq_quarantine_archives_poison_pill_to_s3() -> None:
+    import json
+    from datetime import UTC, datetime
+    from unittest.mock import MagicMock
+
+    import replay_dlq
+
+    fake_s3 = MagicMock()
+    fixed_now = datetime(2026, 12, 10, 9, 0, 0, tzinfo=UTC)
+    key = replay_dlq.quarantine_dlq_message(
+        fake_s3,
+        bucket="ghn-analytics-dev-raw",
+        dlq_url="https://sqs.ap-southeast-1.amazonaws.com/111111111111/ProcessingDLQ",
+        message_id="msg-poison-01",
+        raw_body="{not valid json",
+        reason="malformed_json_quarantined",
+        now=fixed_now,
+    )
+    assert key == "raw/quarantine/2026-12-10/msg-poison-01.json"
+    fake_s3.put_object.assert_called_once()
+    kwargs = fake_s3.put_object.call_args.kwargs
+    assert kwargs["Bucket"] == "ghn-analytics-dev-raw"
+    assert kwargs["Key"] == key
+    body = json.loads(kwargs["Body"].decode("utf-8"))
+    assert body["message_id"] == "msg-poison-01"
+    assert body["reason"] == "malformed_json_quarantined"
+    assert body["raw_body"] == "{not valid json"
+
+
+def test_ghn_order_cli_supports_create_update_cancel_dry_run() -> None:
+    import ghn_order_cli
+
+    payload = ghn_order_cli.build_payload(1, "DEMO-UNIT-01")
+    assert payload["client_order_code"] == "DEMO-UNIT-01"
+    assert payload["service_type_id"] == 2
+    assert ghn_order_cli.main(["create", "--dry-run"]) == 0
+    assert ghn_order_cli.main(["update", "--order-code", "DEMO1", "--note", "hi", "--dry-run"]) == 0
+    assert ghn_order_cli.main(["cancel", "--order-codes", "DEMO1", "--reason", "done", "--dry-run"]) == 0
 

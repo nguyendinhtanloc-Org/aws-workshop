@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from aws_cdk import CfnOutput, Duration, RemovalPolicy, Stack
+from aws_cdk import Aws, CfnOutput, Duration, RemovalPolicy, Stack
 from aws_cdk import aws_dynamodb as ddb
 from aws_cdk import aws_ec2 as ec2
 from aws_cdk import aws_kms as kms
@@ -62,7 +62,7 @@ class BaseStack(Stack):
             "RawBucket",
             encryption=s3.BucketEncryption.KMS,
             encryption_key=self.raw_data_key,
-            bucket_name=f"{self.stack_name}-raw",
+            bucket_name=f"{self.stack_name}-raw-{Aws.ACCOUNT_ID}",
             block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
             enforce_ssl=True,
             versioned=True,
@@ -91,7 +91,7 @@ class BaseStack(Stack):
             "CuratedBucket",
             encryption=s3.BucketEncryption.KMS,
             encryption_key=self.curated_data_key,
-            bucket_name=f"{self.stack_name}-curated",
+            bucket_name=f"{self.stack_name}-curated-{Aws.ACCOUNT_ID}",
             block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
             enforce_ssl=True,
             versioned=True,

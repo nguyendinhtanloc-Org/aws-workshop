@@ -348,6 +348,11 @@ def test_trino_client_retries_transient_initializing_error() -> None:
 
 def test_analytics_stack_sql_loader_injects_partition_pruning() -> None:
     """BUG-03: Hourly AWS Athena queries must prune partitions with a rolling date window."""
+    import shutil
+
+    if shutil.which("node") is None:
+        pytest.skip("Node.js is required for AWS CDK jsii")
+
     from stacks.analytics_stack import _load_athena_sql
 
     for filename in (
