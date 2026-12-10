@@ -52,6 +52,27 @@ TBLPROPERTIES (
 );
 
 -- ----------------------------------------------------------------------------
+-- 0b. Table: bronze_staging.quarantine_records (Bronze Data Quality Quarantine)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS bronze_staging.quarantine_records (
+    event_id VARCHAR,
+    order_code VARCHAR,
+    status VARCHAR,
+    source VARCHAR,
+    failed_rules VARCHAR,
+    error_detail VARCHAR,
+    ingest_time TIMESTAMP(6) WITH TIME ZONE,
+    quarantined_at TIMESTAMP(6) WITH TIME ZONE,
+    raw_sha256 VARCHAR,
+    raw_uri VARCHAR
+)
+LOCATION 's3://${CURATED_BUCKET}/iceberg/bronze_staging/quarantine_records/'
+TBLPROPERTIES (
+    'table_type' = 'ICEBERG',
+    'format' = 'PARQUET'
+);
+
+-- ----------------------------------------------------------------------------
 -- 1. Table: ghn_analytics.order_events (Silver Append-only Event Log)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS ghn_analytics.order_events (
@@ -62,7 +83,8 @@ CREATE TABLE IF NOT EXISTS ghn_analytics.order_events (
     event_id VARCHAR,
     delivery_attempt INT,
     phase_rank INT,
-    ingested_at TIMESTAMP(6) WITH TIME ZONE
+    ingested_at TIMESTAMP(6) WITH TIME ZONE,
+    raw_uri VARCHAR
 )
 PARTITIONED BY (created_date)
 LOCATION 's3://${CURATED_BUCKET}/iceberg/ghn_analytics/order_events/'
@@ -100,7 +122,8 @@ CREATE TABLE IF NOT EXISTS ghn_analytics.orders (
     to_district_id INT,
     service_type_id INT,
     payment_type_id INT,
-    ingested_at TIMESTAMP(6) WITH TIME ZONE
+    ingested_at TIMESTAMP(6) WITH TIME ZONE,
+    raw_uri VARCHAR
 )
 PARTITIONED BY (created_date, bucket(16, order_code))
 LOCATION 's3://${CURATED_BUCKET}/iceberg/ghn_analytics/orders/'

@@ -116,6 +116,7 @@ TEST_FILES = [
     "tests/test_lakehouse_projection.py",
     "tests/test_simulate_webhook.py",
     "tests/test_chaos_and_bi.py",
+    "tests/test_security_and_bug_regressions.py",
     "tests/test_monitoring_stack.py",
 ]
 

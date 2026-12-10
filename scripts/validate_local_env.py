@@ -133,7 +133,7 @@ def main() -> int:
     try:
         minio = minio_client()
         buckets = {item["Name"] for item in minio.list_buckets().get("Buckets", [])}
-        required = {"warehouse", env("MINIO_BRONZE_BUCKET", "ghn-analytics-bronze")}
+        required = {"warehouse", env("MINIO_BRONZE_BUCKET", "warehouse")}
         missing = required - buckets
         checks.append(("MinIO buckets", not missing, "present" if not missing else f"missing: {sorted(missing)}"))
     except Exception as exc:
@@ -143,10 +143,10 @@ def main() -> int:
         catalogs = {row[0] for row in trino_query("SHOW CATALOGS")}
         checks.append(("Trino iceberg catalog", "iceberg" in catalogs, json.dumps(sorted(catalogs))))
         schemas = {row[0] for row in trino_query("SHOW SCHEMAS FROM iceberg")}
-        if "bronze" in schemas:
-            checks.append(("Trino bronze schema", True, "present"))
+        if "bronze_staging" in schemas:
+            checks.append(("Trino bronze_staging schema", True, "present"))
         else:
-            print("[INFO] Trino bronze schema is not initialized; run the Lakehouse DDL/bootstrap separately.")
+            print("[INFO] Trino bronze_staging schema is not initialized; run the Lakehouse DDL/bootstrap separately.")
     except Exception as exc:
         checks.append(("Trino catalog/schema", False, f"{type(exc).__name__}: {exc}"))
 

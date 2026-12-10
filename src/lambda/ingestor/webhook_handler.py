@@ -7,15 +7,39 @@ import hmac
 import json
 import logging
 import os
+import time
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from normaliser import normalise_order
+from normaliser import normalise_order, validate_order_code
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
+SECRET_CACHE_TTL_SECONDS = 300.0
 _clients: dict[str, Any] = {}
+_secret_cache: dict[tuple[int, str], tuple[float, str]] = {}
+
+
+def _get_cached_secret(secret_arn: str) -> str:
+    """Fetch webhook secret from Secrets Manager with TTL cache against auth-spam throttling."""
+    sm = _client("secretsmanager")
+    cache_key = (id(sm), secret_arn)
+    now = time.monotonic()
+    cached = _secret_cache.get(cache_key)
+    if cached is not None and cached[0] > now:
+        return cached[1]
+    raw = str(sm.get_secret_value(SecretId=secret_arn)["SecretString"])
+    secret = raw
+    if raw.lstrip().startswith("{"):
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                secret = str(parsed.get("secret") or parsed.get("token") or raw)
+        except json.JSONDecodeError:
+            secret = raw
+    _secret_cache[cache_key] = (now + SECRET_CACHE_TTL_SECONDS, secret)
+    return secret
 
 
 def _client(service: str) -> Any:
@@ -91,9 +115,10 @@ def _enrich_created_date(payload: dict[str, Any]) -> dict[str, Any]:
     data = nested if isinstance(nested, dict) else payload
     if data.get("CreatedDate") or data.get("created_date") or data.get("created_at"):
         return payload
-    code = data.get("OrderCode") or data.get("order_code")
-    if not code:
+    raw_code = data.get("OrderCode") or data.get("order_code")
+    if not raw_code:
         raise ValueError("missing OrderCode")
+    code = validate_order_code(raw_code)
     token = os.environ.get("GHN_API_TOKEN", "")
     if not token and os.environ.get("GHN_SECRET_ARN"):
         from ingestor_config import get_token
@@ -125,9 +150,7 @@ def _authorized(headers: dict[str, str], body: bytes) -> tuple[bool, bool]:
     if mode == "shared_token":
         secret = os.environ.get("GHN_CALLBACK_SHARED_TOKEN", "")
         if not secret and os.environ.get("GHN_WEBHOOK_SECRET_ARN"):
-            secret = _client("secretsmanager").get_secret_value(
-                SecretId=os.environ["GHN_WEBHOOK_SECRET_ARN"]
-            )["SecretString"]
+            secret = _get_cached_secret(os.environ["GHN_WEBHOOK_SECRET_ARN"])
         if not secret:
             return False, False
         provided = headers.get("x-ghn-webhook-token", "")
@@ -135,9 +158,7 @@ def _authorized(headers: dict[str, str], body: bytes) -> tuple[bool, bool]:
     if mode == "hmac":
         secret = os.environ.get("GHN_WEBHOOK_SECRET", "")
         if os.environ.get("GHN_WEBHOOK_SECRET_ARN"):
-            secret = _client("secretsmanager").get_secret_value(
-                SecretId=os.environ["GHN_WEBHOOK_SECRET_ARN"]
-            )["SecretString"]
+            secret = _get_cached_secret(os.environ["GHN_WEBHOOK_SECRET_ARN"])
         if not secret:
             return False, False
         return True, verify_signature(body, headers.get("x-ghn-signature") or headers.get("signature"), secret)
@@ -185,7 +206,8 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
     try:
         from watchlist import register_order
-        register_order(str(order_record["order_code"]))
+
+        register_order(str(order_record["order_code"]), status=str(order_record.get("status", "")))
     except Exception:
         logger.exception("watchlist registration failed")
         return {"statusCode": 500, "body": json.dumps({"error": "watchlist unavailable"})}

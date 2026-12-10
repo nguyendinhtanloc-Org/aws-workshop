@@ -77,7 +77,7 @@ def main() -> int:
         "AWS_ACCESS_KEY_ID": "test",
         "AWS_SECRET_ACCESS_KEY": "test",
         "ORDERS_TABLE_NAME": os.environ.get("LOCAL_ORDERS_TABLE_NAME", "ghn-analytics-local-orders"),
-        "MINIO_BRONZE_BUCKET": os.environ.get("MINIO_BRONZE_BUCKET", "ghn-analytics-bronze"),
+        "MINIO_BRONZE_BUCKET": os.environ.get("MINIO_BRONZE_BUCKET", "warehouse"),
         "MINIO_ENDPOINT": os.environ.get("MINIO_ENDPOINT", "http://localhost:9000"),
         "MINIO_ACCESS_KEY": os.environ.get("MINIO_ACCESS_KEY", "admin"),
         "MINIO_SECRET_KEY": os.environ.get("MINIO_SECRET_KEY", "password123"),

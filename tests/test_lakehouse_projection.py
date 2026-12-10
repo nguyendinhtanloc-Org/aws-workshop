@@ -47,7 +47,7 @@ def test_project_record_computes_attempt_and_lead_time() -> None:
         event_id="evt-1",
         source="ghn_webhook",
         ingest_time="2026-12-02 01:00:00 UTC",
-        raw_uri="s3://ghn-analytics-bronze/raw/evt-1.json",
+        raw_uri="s3://warehouse/bronze_staging/raw/evt-1.json",
         raw_sha256="abc123",
     )
     assert staged["created_date"] == "2026-12-01"
@@ -131,15 +131,28 @@ def test_init_lakehouse_evolves_missing_orders_redaction_columns() -> None:
             return [["event_id"], ["order_code"]]
         if sql == "DESCRIBE iceberg.ghn_analytics.delivery_kpis":
             return [["created_date"], ["total_orders"]]
+        if sql == "DESCRIBE iceberg.ghn_analytics.order_events":
+            return [["order_code"], ["status"]]
         if sql == "DESCRIBE iceberg.ghn_analytics.orders":
             return [["order_code"], ["status"]]
+        if sql.startswith("SHOW CREATE TABLE"):
+            return [["CREATE TABLE ... LOCATION 's3://warehouse/bronze_staging/ghn_events'"]]
         if sql.startswith("SHOW TABLES"):
             return [["orders"]]
         return []
 
-    with patch.object(init_lakehouse_local, "execute_sql", side_effect=fake_execute):
+    sys.path.insert(0, str(ROOT / "src" / "lambda" / "processor"))
+    import bronze
+
+    bronze.prepare_table.cache_clear()
+    with (
+        patch.object(init_lakehouse_local, "execute_sql", side_effect=fake_execute),
+        patch.object(bronze, "execute_sql", side_effect=fake_execute),
+    ):
         assert init_lakehouse_local.main() == 0
 
+    assert any("ALTER TABLE iceberg.ghn_analytics.order_events ADD COLUMN raw_uri varchar" in s for s in executed)
+    assert any("ALTER TABLE iceberg.ghn_analytics.orders ADD COLUMN raw_uri varchar" in s for s in executed)
     assert any("ALTER TABLE iceberg.ghn_analytics.orders ADD COLUMN is_redacted boolean" in s for s in executed)
     assert any("ALTER TABLE iceberg.ghn_analytics.orders ADD COLUMN redacted_at timestamp(6) with time zone" in s for s in executed)
     for table in ("iceberg.bronze_staging.normalized_orders", "iceberg.ghn_analytics.orders"):
@@ -200,6 +213,7 @@ def test_aws_and_local_ddl_column_parity() -> None:
     local_tables = extract_tables((ROOT / "sql" / "06_create_local_lakehouse.sql").read_text(encoding="utf-8"))
     assert set(aws_tables) == {
         "bronze_staging.normalized_orders",
+        "bronze_staging.quarantine_records",
         "ghn_analytics.order_events",
         "ghn_analytics.orders",
         "ghn_analytics.delivery_kpis",
@@ -210,6 +224,12 @@ def test_aws_and_local_ddl_column_parity() -> None:
         "ghn_analytics.route_kpis",
     }
     assert aws_tables == local_tables
+    for sql_file in ("01_create_iceberg_tables.sql", "06_create_local_lakehouse.sql"):
+        text = (ROOT / "sql" / sql_file).read_text(encoding="utf-8")
+        for table in ("quarantine_records", "order_events", "orders"):
+            block = re.search(rf"\.{table}\s*\((.*?)\n\)", text, re.DOTALL)
+            assert block is not None
+            assert block.group(1).strip().splitlines()[-1].strip().lower() == "raw_uri varchar"
 
 
 def test_bronze_projector_builds_valid_sql_tuple() -> None:
@@ -331,7 +351,7 @@ def test_multi_shop_and_route_fields_propagate_end_to_end() -> None:
             event_id="evt-ms-1",
             source="ghn_webhook",
             ingest_time="2026-12-01T14:01:00Z",
-            raw_uri="s3://ghn-analytics-bronze/raw/evt-ms-1.json",
+            raw_uri="s3://warehouse/bronze_staging/raw/evt-ms-1.json",
             raw_sha256="deadbeef",
         )
         assert staged["shop_id"] == "SHOP-HCM-01"

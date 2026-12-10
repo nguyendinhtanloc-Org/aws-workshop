@@ -12,7 +12,8 @@ USING (
         created_date,
         delivery_attempt,
         phase_rank,
-        event_id
+        event_id,
+        raw_uri
     FROM (
         SELECT 
             order_code,
@@ -25,6 +26,7 @@ USING (
                 event_id,
                 to_hex(sha256(to_utf8(concat(order_code, '||', status, '||', to_iso8601(updated_at)))))
             ) AS event_id,
+            raw_uri,
             ROW_NUMBER() OVER (
                 PARTITION BY order_code, status, updated_at, created_date
                 ORDER BY updated_at DESC
@@ -46,7 +48,8 @@ WHEN NOT MATCHED THEN
         event_id, 
         delivery_attempt,
         phase_rank,
-        ingested_at
+        ingested_at,
+        raw_uri
     )
     VALUES (
         source.order_code, 
@@ -56,6 +59,7 @@ WHEN NOT MATCHED THEN
         source.event_id, 
         source.delivery_attempt,
         source.phase_rank,
-        current_timestamp
+        current_timestamp,
+        source.raw_uri
     );
 

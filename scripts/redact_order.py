@@ -129,6 +129,64 @@ WHERE order_code = {sql_literal(order_code)}{date_clause}
     return "redacted"
 
 
+def redact_staging_and_refresh_masked(
+    order_code: str,
+    staging_table: str,
+    orders_table: str,
+    created_date: str | None = None,
+) -> dict[str, str]:
+    """Scrub PII in bronze_staging, expire pre-redaction snapshots, and sync local masked fallback."""
+    date_clause = (
+        f" AND CAST(created_date AS varchar) = {sql_literal(created_date)}"
+        if created_date
+        else ""
+    )
+    outcomes: dict[str, str] = {}
+    try:
+        execute_sql(
+            f"""UPDATE {staging_table}
+SET to_name = {sql_literal(REDACTED)},
+    to_phone = {sql_literal(REDACTED)},
+    to_address = {sql_literal(REDACTED)}
+WHERE order_code = {sql_literal(order_code)}{date_clause}
+  AND (
+      (to_name IS NOT NULL AND to_name <> {sql_literal(REDACTED)})
+      OR (to_phone IS NOT NULL AND to_phone <> {sql_literal(REDACTED)})
+      OR (to_address IS NOT NULL AND to_address <> {sql_literal(REDACTED)})
+  )"""
+        )
+        outcomes["staging"] = "redacted"
+    except RuntimeError as exc:
+        if "does not exist" in str(exc):
+            outcomes["staging"] = "skipped-not-found"
+        else:
+            raise
+
+    for target in (orders_table, staging_table):
+        try:
+            execute_sql(
+                f"ALTER TABLE {target} EXECUTE expire_snapshots(retention_threshold => '0s')",
+                session_properties={"iceberg.expire_snapshots_min_retention": "0s"},
+            )
+            outcomes[f"snapshots:{target}"] = "expired"
+        except (RuntimeError, TypeError):
+            outcomes[f"snapshots:{target}"] = "deferred-to-maintenance"
+
+    # If local Trino materialized orders_masked as a fallback table, rebuild it immediately.
+    if orders_table.startswith("iceberg."):
+        try:
+            tables = {r[0] for r in execute_sql("SHOW TABLES FROM iceberg.ghn_analytics")}
+            if "orders_masked" in tables:
+                import verify_bi_kpis
+
+                verify_bi_kpis.ensure_local_masked_view()
+                outcomes["orders_masked"] = "refreshed"
+        except Exception:
+            outcomes["orders_masked"] = "unchanged"
+
+    return outcomes
+
+
 def _default_orders_table() -> str:
     if os.environ.get("ORDERS_TABLE_NAME"):
         return os.environ["ORDERS_TABLE_NAME"]
@@ -146,9 +204,16 @@ def main() -> int:
         "--iceberg-table",
         default=os.environ.get("ICEBERG_ORDERS_TABLE", "iceberg.ghn_analytics.orders"),
     )
+    parser.add_argument(
+        "--staging-table",
+        default=os.environ.get(
+            "ICEBERG_STAGING_TABLE", "iceberg.bronze_staging.normalized_orders"
+        ),
+    )
     parser.add_argument("--apply", action="store_true", help="perform the redaction; default is dry-run")
     args = parser.parse_args()
     iceberg_table = table_name(args.iceberg_table)
+    staging_table = table_name(args.staging_table)
 
     import boto3
 
@@ -187,7 +252,13 @@ def main() -> int:
     if iceberg_result == "not-found":
         print(f"[FAIL] Iceberg order not found for {args.order_code}")
         return 1
-    print(f"[PASS] DynamoDB: {ddb_result}; Iceberg: {iceberg_result}")
+    extra = redact_staging_and_refresh_masked(
+        args.order_code, staging_table, iceberg_table, created_date=created_date
+    )
+    print(
+        f"[PASS] DynamoDB: {ddb_result}; Iceberg: {iceberg_result}; "
+        f"Staging: {extra.get('staging', 'n/a')}"
+    )
     return 0
 
 

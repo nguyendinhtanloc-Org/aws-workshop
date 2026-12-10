@@ -35,7 +35,8 @@ USING (
     SELECT order_code, status, updated_at, created_date,
            min(event_id) AS event_id,
            max(delivery_attempt) AS delivery_attempt,
-           max(phase_rank) AS phase_rank
+           max(phase_rank) AS phase_rank,
+           min(raw_uri) AS raw_uri
     FROM iceberg.bronze_staging.normalized_orders
     WHERE created_date = DATE '{day}'
     GROUP BY order_code, status, updated_at, created_date
@@ -43,8 +44,8 @@ USING (
 ON t.order_code = s.order_code AND t.status = s.status
    AND t.updated_at = s.updated_at AND t.created_date = s.created_date
 WHEN NOT MATCHED THEN
-    INSERT (order_code, status, updated_at, created_date, event_id, delivery_attempt, phase_rank, ingested_at)
-    VALUES (s.order_code, s.status, s.updated_at, s.created_date, s.event_id, s.delivery_attempt, s.phase_rank, current_timestamp)
+    INSERT (order_code, status, updated_at, created_date, event_id, delivery_attempt, phase_rank, ingested_at, raw_uri)
+    VALUES (s.order_code, s.status, s.updated_at, s.created_date, s.event_id, s.delivery_attempt, s.phase_rank, current_timestamp, s.raw_uri)
 """)
 
 
@@ -98,18 +99,19 @@ WHEN MATCHED AND (
         to_district_id = COALESCE(s.to_district_id, t.to_district_id),
         service_type_id = COALESCE(s.service_type_id, t.service_type_id),
         payment_type_id = COALESCE(s.payment_type_id, t.payment_type_id),
-        ingested_at = current_timestamp
+        ingested_at = current_timestamp,
+        raw_uri = COALESCE(s.raw_uri, t.raw_uri)
 WHEN NOT MATCHED THEN
     INSERT (order_code, client_order_code, shop_id, status, is_terminal, delivery_attempt, phase_rank,
             created_at, created_date, updated_at, delivered_at, weight, shipping_fee,
             cod_amount, lead_time_hours, to_name, to_phone, to_address, from_province_id,
             to_province_id, to_district_id, service_type_id, payment_type_id,
-            is_redacted, redacted_at, ingested_at)
+            is_redacted, redacted_at, ingested_at, raw_uri)
     VALUES (s.order_code, s.client_order_code, s.shop_id, s.status, s.is_terminal, s.delivery_attempt,
             s.phase_rank, s.created_at, s.created_date, s.updated_at, s.delivered_at, s.weight,
             s.shipping_fee, s.cod_amount, s.lead_time_hours, s.to_name, s.to_phone, s.to_address,
             s.from_province_id, s.to_province_id, s.to_district_id, s.service_type_id, s.payment_type_id,
-            false, NULL, current_timestamp)
+            false, NULL, current_timestamp, s.raw_uri)
 """)
 
 

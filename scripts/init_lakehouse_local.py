@@ -44,6 +44,12 @@ def main() -> int:
             ),
         ),
         (
+            "iceberg.ghn_analytics.order_events",
+            (
+                ("raw_uri", "varchar"),
+            ),
+        ),
+        (
             "iceberg.ghn_analytics.orders",
             (
                 ("is_redacted", "boolean"),
@@ -52,6 +58,7 @@ def main() -> int:
                 ("from_province_id", "integer"),
                 ("service_type_id", "integer"),
                 ("payment_type_id", "integer"),
+                ("raw_uri", "varchar"),
             ),
         ),
     )
@@ -60,6 +67,13 @@ def main() -> int:
         for col_name, col_type in columns:
             if col_name not in existing:
                 execute_sql(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}")
+
+    import os
+
+    sys.path.insert(0, str(ROOT / "src" / "lambda" / "processor"))
+    from bronze import prepare_table
+
+    prepare_table(os.environ.get("MINIO_BRONZE_BUCKET", "warehouse"))
 
     print("[PASS] Local Iceberg schemas and tables initialized")
     for row in execute_sql("SHOW TABLES FROM iceberg.bronze_staging"):

@@ -18,10 +18,39 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 from datetime import UTC, datetime
+from typing import Any
 
 import boto3
+
+SENSITIVE_PREVIEW_KEYS = frozenset(
+    {
+        "to_name",
+        "to_phone",
+        "to_address",
+        "from_name",
+        "from_phone",
+        "from_address",
+        "toname",
+        "tophone",
+        "toaddress",
+        "fromname",
+        "fromphone",
+        "fromaddress",
+        "shippername",
+        "shipperphone",
+    }
+)
+
+
+def _sanitize_order_preview(order: dict[str, Any]) -> dict[str, Any]:
+    """Redact PII fields before printing a dry-run preview to terminal/CI logs."""
+    return {
+        k: ("[MASKED]" if str(k).lower() in SENSITIVE_PREVIEW_KEYS and v not in (None, "") else v)
+        for k, v in order.items()
+    }
 
 
 def main() -> int:
@@ -87,13 +116,15 @@ def main() -> int:
                 continue
 
             if args.dry_run:
+                preview = _sanitize_order_preview(order)
                 print(f"  [dry-run] {message['MessageId']} source={source} reason={reason}")
-                print(f"            {json.dumps(order, ensure_ascii=False)[:160]}")
+                print(f"            {json.dumps(preview, ensure_ascii=False, default=str)[:160]}")
                 replayed += 1
                 continue
 
             if args.target_queue_url:
-                code = str(order.get("order_code") or "UNKNOWN")
+                raw_code = str(order.get("order_code") or "UNKNOWN").strip()
+                safe_group_id = re.sub(r"[^A-Za-z0-9._-]", "_", raw_code)[:64] or "UNKNOWN"
                 payload_str = json.dumps(order, ensure_ascii=False, default=str)
                 dedup_id = hashlib.sha256(
                     f"replay:{message['MessageId']}:{payload_str}".encode()
@@ -107,7 +138,7 @@ def main() -> int:
                     },
                 }
                 if args.target_queue_url.endswith(".fifo"):
-                    send_kwargs["MessageGroupId"] = code
+                    send_kwargs["MessageGroupId"] = safe_group_id
                     send_kwargs["MessageDeduplicationId"] = dedup_id
                 sqs.send_message(**send_kwargs)
                 print(f"  replayed {message['MessageId']} -> {args.target_queue_url}")

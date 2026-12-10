@@ -41,24 +41,28 @@ def main() -> int:
     if args.expected_cod is not None:
         ok &= check("Bronze staging COD", cod is not None and float(cod) == args.expected_cod, str(cod))
 
-    events = execute_sql(f"""
-        SELECT count(*) FROM iceberg.ghn_analytics.order_events
+    event_summary = execute_sql(f"""
+        SELECT count(*), count_if(raw_uri IS NOT NULL AND raw_uri <> '')
+        FROM iceberg.ghn_analytics.order_events
         WHERE order_code = '{args.order_code}' AND created_date = DATE '{args.date}'
-    """)[0][0]
+    """)[0]
+    events, events_with_uri = event_summary
     ok &= check("Silver order_events exists", events > 0, f"rows={events}")
+    ok &= check("Silver order_events preserves raw_uri", events > 0 and events == events_with_uri, f"with_uri={events_with_uri}/{events}")
 
     order_rows = execute_sql(f"""
         SELECT order_code, status, is_terminal, delivery_attempt, phase_rank,
-               CAST(weight AS double), CAST(cod_amount AS double)
+               CAST(weight AS double), CAST(cod_amount AS double), raw_uri
         FROM iceberg.ghn_analytics.orders
         WHERE order_code = '{args.order_code}' AND created_date = DATE '{args.date}'
     """)
     ok &= check("Silver current order is unique", len(order_rows) == 1, f"rows={len(order_rows)}")
     if order_rows:
-        _, status, terminal, order_attempt, order_phase, order_weight, order_cod = order_rows[0]
+        _, status, terminal, order_attempt, order_phase, order_weight, order_cod, order_raw_uri = order_rows[0]
         if args.expected_status:
             ok &= check("Silver status", status == args.expected_status, str(status))
         ok &= check("Silver lifecycle fields", order_attempt is not None and order_phase is not None, f"attempt={order_attempt}, phase={order_phase}")
+        ok &= check("Silver orders preserves raw_uri", bool(order_raw_uri), str(order_raw_uri))
         if args.expected_weight is not None:
             ok &= check("Silver weight", order_weight is not None and float(order_weight) == args.expected_weight, str(order_weight))
         if args.expected_cod is not None:
