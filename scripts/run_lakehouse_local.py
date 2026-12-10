@@ -229,10 +229,24 @@ def gold_route_kpis(day: str | None = None) -> None:
     execute_sql(_load_sql_file("10_refresh_route_kpis.sql", day=day))
 
 
+def prune_staging(days: int = 7) -> None:
+    """Prune bronze_staging rows older than `days` (Raw S3 & Silver retain full history)."""
+    if days < 1:
+        raise ValueError(f"staging retention days must be >= 1, got {days}")
+    execute_sql(
+        "DELETE FROM iceberg.bronze_staging.normalized_orders "
+        f"WHERE ingest_time < current_timestamp - INTERVAL '{days}' DAY"
+    )
+    print(f"[PASS] Pruned iceberg.bronze_staging.normalized_orders older than {days}d")
+
+
 MAINTENANCE_TABLES = (
+    "iceberg.bronze_staging.normalized_orders",
     "iceberg.ghn_analytics.order_events",
     "iceberg.ghn_analytics.orders",
     "iceberg.ghn_analytics.delivery_kpis",
+    "iceberg.ghn_analytics.shop_daily_kpis",
+    "iceberg.ghn_analytics.route_kpis",
 )
 
 
@@ -288,10 +302,16 @@ def main() -> int:
         default="7d",
         help="snapshot retention threshold for expire_snapshots (default: 7d)",
     )
+    parser.add_argument(
+        "--prune-staging-days",
+        type=int,
+        default=None,
+        help="optional: delete bronze_staging rows older than N days (e.g. 7)",
+    )
     args = parser.parse_args()
 
-    if not args.date and not args.maintain:
-        parser.error("provide --date <YYYY-MM-DD> and/or --maintain")
+    if not args.date and not args.maintain and args.prune_staging_days is None:
+        parser.error("provide --date <YYYY-MM-DD>, --maintain, and/or --prune-staging-days")
 
     if args.date:
         silver_order_events(args.date)
@@ -302,6 +322,9 @@ def main() -> int:
             gold_shop_kpis(args.date)
             gold_route_kpis(args.date)
             print(f"[PASS] Gold refresh complete for {args.date}")
+
+    if args.prune_staging_days is not None:
+        prune_staging(args.prune_staging_days)
 
     if args.maintain:
         maintain_tables(args.retention)
