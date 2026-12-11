@@ -10,7 +10,8 @@ USING (
            max(phase_rank) AS phase_rank,
            COALESCE(min(event_id),
                to_hex(sha256(to_utf8(concat(order_code, '||', status, '||', to_iso8601(updated_at)))))
-           ) AS event_id
+           ) AS event_id,
+           min(raw_uri) AS raw_uri
     FROM iceberg.bronze_staging.normalized_orders
     /* created_date_filter */
     GROUP BY order_code, status, updated_at, created_date
@@ -28,7 +29,8 @@ WHEN NOT MATCHED THEN
         event_id, 
         delivery_attempt,
         phase_rank,
-        ingested_at
+        ingested_at,
+        raw_uri
     )
     VALUES (
         source.order_code, 
@@ -38,6 +40,7 @@ WHEN NOT MATCHED THEN
         source.event_id, 
         source.delivery_attempt,
         source.phase_rank,
-        current_timestamp
+        current_timestamp,
+        source.raw_uri
     );
 

@@ -106,6 +106,8 @@ class IngestionStack(Stack):
             sort_key=dynamodb.Attribute(name="sk", type=dynamodb.AttributeType.STRING),
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
             point_in_time_recovery=True,
+            time_to_live_attribute="ttl",
+            encryption=dynamodb.TableEncryption.AWS_MANAGED,
             removal_policy=RemovalPolicy.RETAIN,
         )
         self.webhook_secret = secretsmanager.Secret(self, "WebhookSecret")
@@ -119,6 +121,7 @@ class IngestionStack(Stack):
             "WebhookReceiver",
             code_path="build/lambda-ingestor",
             handler="webhook_handler.lambda_handler",
+            reserved_concurrent_executions=10,
             log_retention=base.log_retention,
             environment={
                 **shared,
@@ -131,9 +134,17 @@ class IngestionStack(Stack):
             },
         )
         self.webhook_secret.grant_read(self.webhook)
-        if os.environ.get("GHN_WEBHOOK_ENRICH_FROM_DETAIL", "0") == "1":
-            self.ghn_secret.grant_read(self.webhook)
-        self.api = apigateway.LambdaRestApi(self, "WebhookApi", handler=self.webhook, proxy=False)
+        self.ghn_secret.grant_read(self.webhook)
+        self.api = apigateway.LambdaRestApi(
+            self,
+            "WebhookApi",
+            handler=self.webhook,
+            proxy=False,
+            deploy_options=apigateway.StageOptions(
+                throttling_rate_limit=100,
+                throttling_burst_limit=200,
+            ),
+        )
         self.api.root.add_resource("webhook").add_method("POST")
         self.reconciler = PipelineLambdaFunction(
             self,
@@ -170,12 +181,11 @@ class IngestionStack(Stack):
         )
         self.recon_schedule.add_target(targets.LambdaFunction(self.reconciler))
         CfnOutput(self, "WebhookUrl", value=self.api.url + "webhook")
+        CfnOutput(self, "WebhookSecretArn", value=self.webhook_secret.secret_arn)
         CfnOutput(self, "WebhookQueueUrl", value=self.webhook_queue.queue_url)
         CfnOutput(self, "WebhookQueueArn", value=self.webhook_queue.queue_arn)
+        CfnOutput(self, "WebhookDLQUrl", value=self.webhook_dlq.queue_url)
         CfnOutput(self, "ReconcilerName", value=self.reconciler.function_name)
-
         CfnOutput(self, "MasterDataFunctionName", value=self.master_data.function_name)
         CfnOutput(self, "IngestDLQUrl", value=self.ingest_dlq.queue_url)
-        CfnOutput(self, "WebhookDLQUrl", value=self.webhook_dlq.queue_url)
         CfnOutput(self, "GhnApiSecretArn", value=self.ghn_secret.secret_arn)
-        CfnOutput(self, "WebhookSecretArn", value=self.webhook_secret.secret_arn)

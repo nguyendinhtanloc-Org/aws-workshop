@@ -12,7 +12,8 @@ Tài liệu này định nghĩa rõ ranh giới và ánh xạ trường dữ li�
 | **Webhook Callback** | GHN POST callback hoặc bộ giả lập | Tín hiệu sự kiện thời gian thực (`create`, `switch_status`, `update_weight`) | Thường dùng PascalCase (`OrderCode`, `Status`, `Time`) và thiếu `CreatedDate` |
 | **Normalized Record** | `webhook_handler.parse_webhook_payload` / `normaliser.normalise_order` | Định dạng JSON nội bộ thống nhất trong S3 Raw, SQS FIFO và Bronze JSON | Bắt buộc có `order_code`, `status`, `created_at` |
 | **DynamoDB Order** | `processor/transformer.py` + `ddb_writer.py` | Trạng thái hiện hành để tra cứu nhanh theo mã đơn | Chuẩn hóa số sang `Decimal`, bảo vệ bằng Two-Level State Machine |
-| **Bronze Table** | `processor/bronze.py` → `iceberg.bronze.ghn_events` | Chỉ mục sự kiện bất biến trỏ tới file JSON gốc trên MinIO/S3 (`raw_uri`) | Lưu metadata + mã kiểm toàn vẹn `raw_sha256` |
+| **Bronze Table** | `processor/bronze.py` → `iceberg.bronze_staging.ghn_events` | Lưu JSON gốc tại `s3://warehouse/bronze_staging/raw/*.json` và chỉ mục Parquet sự kiện bất biến có cột cuối `raw_uri` | Lưu metadata + mã kiểm toàn vẹn `raw_sha256` |
+| **Bronze Quarantine** | `project_bronze_to_staging.py` / `bronze_projector.py` → `bronze_staging.quarantine_records` | Cách ly dòng sai kiểu dữ liệu, ngoài miền giá trị hoặc sai trạng thái trước khi vào Staging/Silver | Lưu `failed_rules`, `error_detail`, `raw_sha256` và cột cuối `raw_uri` |
 | **Bronze Staging** | `scripts/project_bronze_to_staging.py` → `iceberg.bronze_staging.normalized_orders` | Phẳng hóa JSON Bronze, tính `delivery_attempt`, `phase_rank`, `lead_time_hours` | Đầu vào chuẩn cho các câu lệnh `MERGE INTO` tầng Silver |
 | **Silver & Gold** | `sql/02`, `sql/03`, `scripts/run_lakehouse_local.py` | Lịch sử sự kiện (`order_events`), trạng thái đơn (`orders`) và KPI ngày (`delivery_kpis`) | Gold loại bỏ hoàn toàn PII; BI đọc đơn chi tiết qua `orders_masked` |
 

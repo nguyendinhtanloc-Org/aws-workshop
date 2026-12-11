@@ -7,9 +7,11 @@ Tài liệu thiết kế lớp BI vận hành cho nền tảng **GHN Enterprise 
 ## 1. Hợp đồng dữ liệu & Tuân thủ Luật 91/2025/QH15
 
 - **Nguồn dữ liệu được phép dùng cho BI:**
-  1. `ghn_analytics.delivery_kpis` *(Gold Iceberg — không có bất kỳ cột PII nào)*
-  2. `ghn_analytics.orders_masked` *(Silver Masked View — che mờ `to_name_masked`, `to_phone_masked`, hỗ trợ `REDACTED`)*
-- **Tuyệt đối không kết nối QuickSight vào bảng `ghn_analytics.orders` gốc.** Vai trò IAM của nhóm BI chỉ được cấp quyền `SELECT` trên `delivery_kpis` và `orders_masked`.
+  1. `ghn_analytics.delivery_kpis` *(Gold Iceberg — KPI tổng theo ngày, 0 PII)*
+  2. `ghn_analytics.shop_daily_kpis` *(Gold Iceberg — KPI & SLA Compliance theo Shop & Ngành hàng, 0 PII)*
+  3. `ghn_analytics.route_kpis` *(Gold Iceberg — KPI & SLA Compliance theo Tuyến tỉnh & Gói dịch vụ, 0 PII)*
+  4. `ghn_analytics.orders_masked` *(Silver Masked View — che mờ `to_name_masked`, `to_phone_masked`, hỗ trợ `REDACTED`)*
+- **Tuyệt đối không kết nối QuickSight vào bảng `ghn_analytics.orders` gốc.** Vai trò IAM của nhóm BI chỉ được cấp quyền `SELECT` trên 3 bảng Gold và `orders_masked`.
 
 ---
 
@@ -37,15 +39,17 @@ Tài liệu thiết kế lớp BI vận hành cho nền tảng **GHN Enterprise 
 +-------------------------------------------+--------------------------------------+
 ```
 
-### Định nghĩa công thức 4 KPI (khớp `sql/07_refresh_gold_kpis.sql`)
+### Định nghĩa công thức 7 KPI (khớp `sql/07`, `sql/09`, `sql/10` và `quicksight/kpi_queries.sql`)
 
 | KPI | Nguồn | Công thức | Ngưỡng cảnh báo (Runbook) |
 |---|---|---|---|
-| **Daily Order Volume** | `delivery_kpis` | `COUNT(*)` theo `created_date` | Giảm đột ngột > 50% kiểm tra Ingestor |
-| **FADR (%)** *(First-Attempt Delivery Rate)* | `delivery_kpis` | `100.0 * first_attempt_delivered / NULLIF(first_attempt_completed, 0)` | `< 90%` cảnh báo vận hành |
-| **Return Rate (%)** *(Mature Cohort)* | `delivery_kpis` | `100.0 * returned_orders / NULLIF(mature_cohort_orders, 0)` | `> 10%` cần phân tích theo tỉnh |
-| **Avg Lead Time (Hours)** | `delivery_kpis` | `AVG(lead_time_hours)` của đơn đã giao | `> 2x` trung bình 30 ngày |
-| **Shipping Fee & COD theo tỉnh** | `orders_masked` | `SUM(shipping_fee)`, `SUM(cod_amount)` nhóm theo `created_date, to_province_id` | Không chứa PII |
+| **KPI-1: Daily Volume & FADR (%)** | `delivery_kpis` | `100.0 * first_attempt_delivered / NULLIF(first_attempt_completed, 0)` | `< 90%` cảnh báo vận hành |
+| **KPI-2: Return Rate (%)** *(Mature Cohort)* | `delivery_kpis` | `100.0 * returned_orders / NULLIF(mature_cohort_orders, 0)` | `> 10%` cần phân tích theo tỉnh/shop |
+| **KPI-3: Avg Lead Time (Hours)** | `delivery_kpis` | `AVG(lead_time_hours)` của đơn đã giao | `> 2x` trung bình 30 ngày |
+| **KPI-4: Shipping Fee & COD theo tỉnh** | `orders_masked` | `SUM(shipping_fee)`, `SUM(cod_amount)` nhóm theo `created_date, to_province_id` | Không chứa PII |
+| **KPI-5: Merchant Shop Leaderboard** | `shop_daily_kpis` | Xếp hạng Shop & Ngành hàng theo tổng đơn, FADR %, Return Rate %, SLA %, COD | Return Rate > 15% cần rà soát shop |
+| **KPI-6: Route Performance Heatmap** | `route_kpis` | Top 20 tuyến `Origin → Destination` theo vùng Bắc/Trung/Nam, Lead Time & SLA % | SLA < 70% cần kiểm tra tuyến tắc nghẽn |
+| **KPI-7: Service-Level SLA Breakdown** | `route_kpis` | `100.0 * SUM(sla_met_orders) / NULLIF(SUM(sla_evaluated_orders), 0)` theo gói dịch vụ & nội/liên miền | Đánh giá SLA từng gói dịch vụ |
 
 ---
 
@@ -57,7 +61,7 @@ Trước khi dựng trên AWS QuickSight, chạy script xác minh tự động t
 # 1. Nạp tập dữ liệu mẫu nhiều trạng thái (nếu chưa chạy Chaos Suite)
 python3 scripts/demo_lakehouse_dataset.py --date 2026-12-01 --count 12
 
-# 2. Tạo/cập nhật View orders_masked và chạy toàn bộ 4 KPI query + kiểm tra che mờ PII
+# 2. Tạo/cập nhật View orders_masked và chạy toàn bộ 7 KPI query + kiểm tra 0 rò rỉ PII
 python3 scripts/verify_bi_kpis.py
 
 # 3. (Tùy chọn) Xuất CSV và Dashboard HTML sẵn sàng lưu PDF (0$ chi phí AWS)
@@ -75,10 +79,12 @@ python3 scripts/verify_bi_kpis.py \
 2. **Tạo Data Source:**
    - **Datasets → New dataset → Athena**.
    - Đặt tên `ghn-athena-v3`, chọn Athena Workgroup: **`ghn-analytics`** → bấm **Validate connection**.
-3. **Tạo 2 Datasets (chọn chế độ SPICE, lịch refresh hàng giờ sau Step Functions):**
-   - Dataset 1: `ghn_analytics.delivery_kpis` (dùng cho KPI 1, KPI 2, KPI 3 và 4 KPI Cards).
-   - Dataset 2: `ghn_analytics.orders_masked` (dùng cho KPI 4 theo tuyến `to_province_id`).
-   - Có thể kiểm tra đối chiếu bằng các câu SQL trong [`quicksight/kpi_queries.sql`](kpi_queries.sql).
+3. **Tạo 4 Datasets (chọn chế độ SPICE, lịch refresh hàng giờ sau Step Functions):**
+   - Dataset 1: `ghn_analytics.delivery_kpis` (KPI-1, KPI-2, KPI-3 và KPI Cards).
+   - Dataset 2: `ghn_analytics.orders_masked` (KPI-4 theo `to_province_id` và `PRIVACY-CHECK`).
+   - Dataset 3: `ghn_analytics.shop_daily_kpis` (KPI-5 Merchant Shop Leaderboard & Avg SLA Compliance Card).
+   - Dataset 4: `ghn_analytics.route_kpis` (KPI-6 Route Heatmap & KPI-7 Service-Level SLA Breakdown).
+   - Đối chiếu bằng các câu SQL chuẩn trong [`quicksight/kpi_queries.sql`](kpi_queries.sql).
 4. **Dựng Analysis & Filter:**
    - Tạo 4 KPI cards ở hàng trên và 4 biểu đồ theo layout mục 2.
    - Thêm 2 filter gắn vào tất cả visual: `created_date` (Date range) và `to_province_id` (Multi-select dropdown).

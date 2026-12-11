@@ -61,7 +61,7 @@ def test_analytics_stack_synthesizes_athena_and_step_functions() -> None:
 
         template = Template.from_stack(analytics)
         base_template = Template.from_stack(base)
-        base_template.resource_count_is("AWS::S3::Bucket", 2)
+        base_template.resource_count_is("AWS::S3::Bucket", 3)
         base_template.has_resource_properties(
             "AWS::S3::Bucket",
             {"LifecycleConfiguration": {"Rules": Match.array_with([

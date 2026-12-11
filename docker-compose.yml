@@ -3,7 +3,7 @@ services:
     image: localstack/localstack:3.8.0
     container_name: ghn-localstack
     ports:
-      - "4566:4566"
+      - "127.0.0.1:4566:4566"
     environment:
       - SERVICES=s3,dynamodb,sqs,secretsmanager,lambda,iam,logs
       - LAMBDA_DOCKER_NETWORK=aws-workshop_default
@@ -23,8 +23,8 @@ services:
     image: coollabsio/minio:latest
     container_name: ghn-minio
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     environment:
       - MINIO_ROOT_USER=admin
       - MINIO_ROOT_PASSWORD=password123
@@ -44,7 +44,7 @@ services:
     depends_on:
       - minio
     ports:
-      - "8181:8181"
+      - "127.0.0.1:8181:8181"
     environment:
       - AWS_ACCESS_KEY_ID=admin
       - AWS_SECRET_ACCESS_KEY=password123
@@ -69,7 +69,7 @@ services:
       - minio
       - iceberg-rest
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     volumes:
       - "./docker/trino/etc/catalog:/etc/trino/catalog"
     healthcheck:

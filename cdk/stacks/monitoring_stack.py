@@ -28,7 +28,7 @@ class MonitoringStack(Stack):
         base: BaseStack,
         ingestion: IngestionStack,
         processing: ProcessingStack,
-        analytics: AnalyticsStack,
+        analytics: AnalyticsStack | None = None,
         **props: Any,
     ) -> None:
         super().__init__(scope, construct_id, **props)
@@ -58,21 +58,9 @@ class MonitoringStack(Stack):
             "PipelineDashboard",
             dashboard_name="GHN-Pipeline-Ops",
         )
-        self._add_dashboard_widgets(base, ingestion, processing)
+        self._add_dashboard_widgets(base, ingestion, processing, analytics)
 
-        self._add_alarms(base, ingestion, processing)
-        for name, metric in (
-            ("CurationFailed", analytics.curation_state_machine.metric_failed()),
-            ("CurationTimedOut", analytics.curation_state_machine.metric_timed_out()),
-            ("MaintenanceFailed", analytics.maintenance_state_machine.metric_failed()),
-            ("MaintenanceTimedOut", analytics.maintenance_state_machine.metric_timed_out()),
-            ("BronzeProjectorErrors", analytics.bronze_projector.metric_errors()),
-            ("BronzeProjectorThrottles", analytics.bronze_projector.metric_throttles()),
-        ):
-            cloudwatch.Alarm(
-                self, name, metric=metric, threshold=1, evaluation_periods=1,
-                treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
-            ).add_alarm_action(cw_actions.SnsAction(self.alert_topic))
+        self._add_alarms(base, ingestion, processing, analytics)
 
         budget_email = self.node.try_get_context("budget_alert_email") or alert_email
 
@@ -107,9 +95,15 @@ class MonitoringStack(Stack):
         CfnOutput(self, "AlertTopicArn", value=self.alert_topic.topic_arn)
         CfnOutput(self, "DashboardName", value="GHN-Pipeline-Ops")
 
-    def _add_dashboard_widgets(self, base: BaseStack, ingestion: IngestionStack, processing: ProcessingStack) -> None:
+    def _add_dashboard_widgets(
+        self,
+        base: BaseStack,
+        ingestion: IngestionStack,
+        processing: ProcessingStack,
+        analytics: AnalyticsStack | None = None,
+    ) -> None:
         """Add the widgets the ops team looks at first."""
-        self.dashboard.add_widgets(
+        widgets: list[cloudwatch.IWidget] = [
             cloudwatch.GraphWidget(
                 title="Webhook, reconciliation and master data invocations",
                 left=[
@@ -148,9 +142,27 @@ class MonitoringStack(Stack):
                 left=[ingestion.webhook_queue.metric_approximate_number_of_messages_visible()],
                 width=12,
             ),
-        )
+        ]
+        if analytics is not None:
+            widgets.append(
+                cloudwatch.GraphWidget(
+                    title="Lakehouse Step Functions failures",
+                    left=[
+                        analytics.curation_state_machine.metric_failed(label="Curation Failed"),
+                        analytics.maintenance_state_machine.metric_failed(label="Maintenance Failed"),
+                    ],
+                    width=12,
+                )
+            )
+        self.dashboard.add_widgets(*widgets)
 
-    def _add_alarms(self, base: BaseStack, ingestion: IngestionStack, processing: ProcessingStack) -> None:
+    def _add_alarms(
+        self,
+        base: BaseStack,
+        ingestion: IngestionStack,
+        processing: ProcessingStack,
+        analytics: AnalyticsStack | None = None,
+    ) -> None:
         """Alert on queue backlog, dead letters and processing or API errors."""
         for name, dlq in (
             ("ProcessingDLQNotEmpty", processing.processing_dlq),
@@ -201,3 +213,47 @@ class MonitoringStack(Stack):
                 comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
                 treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
             ).add_alarm_action(cw_actions.SnsAction(self.alert_topic))
+
+        if analytics is not None:
+            for name, metric, description in (
+                (
+                    "CurationStateMachineFailed",
+                    analytics.curation_state_machine.metric_failed(statistic="Sum"),
+                    "Lakehouse Silver/Gold curation Step Function failed. Check Athena query logs.",
+                ),
+                (
+                    "CurationTimedOut",
+                    analytics.curation_state_machine.metric_timed_out(statistic="Sum"),
+                    "Lakehouse Silver/Gold curation Step Function timed out.",
+                ),
+                (
+                    "MaintenanceStateMachineFailed",
+                    analytics.maintenance_state_machine.metric_failed(statistic="Sum"),
+                    "Lakehouse daily maintenance Step Function failed. Check OPTIMIZE/VACUUM logs.",
+                ),
+                (
+                    "MaintenanceTimedOut",
+                    analytics.maintenance_state_machine.metric_timed_out(statistic="Sum"),
+                    "Lakehouse daily maintenance Step Function timed out.",
+                ),
+                (
+                    "BronzeProjectorErrors",
+                    analytics.bronze_projector.metric_errors(statistic="Sum"),
+                    "BronzeProjector Lambda threw errors while projecting S3 raw records to Athena.",
+                ),
+                (
+                    "BronzeProjectorThrottles",
+                    analytics.bronze_projector.metric_throttles(statistic="Sum"),
+                    "BronzeProjector Lambda was throttled.",
+                ),
+            ):
+                cloudwatch.Alarm(
+                    self,
+                    name,
+                    metric=metric,
+                    threshold=0,
+                    evaluation_periods=1,
+                    comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+                    treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
+                    alarm_description=description,
+                ).add_alarm_action(cw_actions.SnsAction(self.alert_topic))

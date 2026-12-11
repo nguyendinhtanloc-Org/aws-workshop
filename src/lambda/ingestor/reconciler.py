@@ -178,7 +178,7 @@ def reconcile_one(
             ).encode()
             s3.put_object(
                 Bucket=os.environ["RAW_BUCKET_NAME"],
-                Key=f"raw/reconciliation/{code}/{owner}.json",
+                Key=f"raw/reconciliation/{ingest_time[:10]}/{code}_{owner}.json",
                 Body=body,
                 ContentType="application/json",
             )
@@ -198,8 +198,13 @@ def reconcile_one(
         if matched and is_terminal(order["status"]):
             watch.update_item(
                 Key={"pk": "#WATCH", "sk": code},
-                UpdateExpression="SET terminal=:t, last_status=:s",
-                ExpressionAttributeValues={":t": True, ":s": order["status"]},
+                UpdateExpression="SET terminal=:t, last_status=:s, #ttl=:ttl",
+                ExpressionAttributeNames={"#ttl": "ttl"},
+                ExpressionAttributeValues={
+                    ":t": True,
+                    ":s": order["status"],
+                    ":ttl": int(clock()) + 30 * 86400,
+                },
             )
         return result
     finally:

@@ -311,7 +311,7 @@ def generate_day_staging_rows(
             _order_code: str = order_code,
             _base_row: dict[str, Any] = base_row,
         ) -> None:
-            raw_uri = f"s3://ghn-analytics-bronze/backfill/{day_str}/{_order_code}_{step_tag}.json"
+            raw_uri = f"s3://warehouse/bronze_staging/raw/backfill/{day_str}/{_order_code}_{step_tag}.json"
             digest = hashlib.sha256(f"{_order_code}:{step_tag}:{status}".encode()).hexdigest()
             rows.append(
                 {

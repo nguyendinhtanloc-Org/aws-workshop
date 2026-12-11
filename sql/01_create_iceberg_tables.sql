@@ -1,7 +1,7 @@
 -- ============================================================================
 -- GHN Logistics Analytics Platform: Iceberg Tables DDL (Amazon Athena Engine v3)
 -- Target Catalog: AWS Glue Data Catalog (bronze_staging & ghn_analytics)
--- Replace ${LAKEHOUSE_BUCKET} with the BaseStack DataBucketName output when
+-- Replace ${LAKEHOUSE_BUCKET} with the BaseStack CuratedBucketName output when
 -- running manually in Athena Console, or run scripts/init_lakehouse_local.py --env aws.
 -- ============================================================================
 
@@ -44,7 +44,28 @@ CREATE TABLE IF NOT EXISTS bronze_staging.normalized_orders (
     raw_sha256 STRING,
     ingest_time TIMESTAMP
 )
-LOCATION 's3://${LAKEHOUSE_BUCKET}/bronze/normalized_orders/'
+LOCATION 's3://${LAKEHOUSE_BUCKET}/iceberg/bronze_staging/normalized_orders/'
+TBLPROPERTIES (
+    'table_type' = 'ICEBERG',
+    'format' = 'PARQUET'
+);
+
+-- ----------------------------------------------------------------------------
+-- 0b. Table: bronze_staging.quarantine_records (Bronze Data Quality Quarantine)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS bronze_staging.quarantine_records (
+    event_id STRING,
+    order_code STRING,
+    status STRING,
+    source STRING,
+    failed_rules STRING,
+    error_detail STRING,
+    ingest_time TIMESTAMP,
+    quarantined_at TIMESTAMP,
+    raw_sha256 STRING,
+    raw_uri STRING
+)
+LOCATION 's3://${LAKEHOUSE_BUCKET}/iceberg/bronze_staging/quarantine_records/'
 TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'
@@ -61,10 +82,11 @@ CREATE TABLE IF NOT EXISTS ghn_analytics.order_events (
     event_id STRING,
     delivery_attempt INT,
     phase_rank INT,
-    ingested_at TIMESTAMP
+    ingested_at TIMESTAMP,
+    raw_uri STRING
 )
 PARTITIONED BY (created_date)
-LOCATION 's3://${LAKEHOUSE_BUCKET}/silver/order_events/'
+LOCATION 's3://${LAKEHOUSE_BUCKET}/iceberg/ghn_analytics/order_events/'
 TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'
@@ -99,10 +121,11 @@ CREATE TABLE IF NOT EXISTS ghn_analytics.orders (
     to_district_id INT,
     service_type_id INT,
     payment_type_id INT,
-    ingested_at TIMESTAMP
+    ingested_at TIMESTAMP,
+    raw_uri STRING
 )
 PARTITIONED BY (created_date, bucket(16, order_code))
-LOCATION 's3://${LAKEHOUSE_BUCKET}/silver/orders/'
+LOCATION 's3://${LAKEHOUSE_BUCKET}/iceberg/ghn_analytics/orders/'
 TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'
@@ -129,7 +152,7 @@ CREATE TABLE IF NOT EXISTS ghn_analytics.delivery_kpis (
     aggregated_at TIMESTAMP
 )
 PARTITIONED BY (created_date)
-LOCATION 's3://${LAKEHOUSE_BUCKET}/gold/delivery_kpis/'
+LOCATION 's3://${LAKEHOUSE_BUCKET}/iceberg/ghn_analytics/delivery_kpis/'
 TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'
@@ -147,7 +170,7 @@ CREATE TABLE IF NOT EXISTS ghn_analytics.dim_shops (
     is_live_sandbox BOOLEAN,
     updated_at TIMESTAMP
 )
-LOCATION 's3://${LAKEHOUSE_BUCKET}/silver/dimensions/dim_shops/'
+LOCATION 's3://${LAKEHOUSE_BUCKET}/iceberg/ghn_analytics/dim_shops/'
 TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'
@@ -159,7 +182,7 @@ CREATE TABLE IF NOT EXISTS ghn_analytics.dim_provinces (
     region STRING,
     updated_at TIMESTAMP
 )
-LOCATION 's3://${LAKEHOUSE_BUCKET}/silver/dimensions/dim_provinces/'
+LOCATION 's3://${LAKEHOUSE_BUCKET}/iceberg/ghn_analytics/dim_provinces/'
 TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'
@@ -172,7 +195,7 @@ CREATE TABLE IF NOT EXISTS ghn_analytics.dim_services (
     sla_inter_region_hours DOUBLE,
     updated_at TIMESTAMP
 )
-LOCATION 's3://${LAKEHOUSE_BUCKET}/silver/dimensions/dim_services/'
+LOCATION 's3://${LAKEHOUSE_BUCKET}/iceberg/ghn_analytics/dim_services/'
 TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'
@@ -205,7 +228,7 @@ CREATE TABLE IF NOT EXISTS ghn_analytics.shop_daily_kpis (
     aggregated_at TIMESTAMP
 )
 PARTITIONED BY (created_date)
-LOCATION 's3://${LAKEHOUSE_BUCKET}/gold/shop_daily_kpis/'
+LOCATION 's3://${LAKEHOUSE_BUCKET}/iceberg/ghn_analytics/shop_daily_kpis/'
 TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'
@@ -236,7 +259,7 @@ CREATE TABLE IF NOT EXISTS ghn_analytics.route_kpis (
     aggregated_at TIMESTAMP
 )
 PARTITIONED BY (created_date)
-LOCATION 's3://${LAKEHOUSE_BUCKET}/gold/route_kpis/'
+LOCATION 's3://${LAKEHOUSE_BUCKET}/iceberg/ghn_analytics/route_kpis/'
 TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'

@@ -199,7 +199,7 @@ def main() -> int:
     os.environ.setdefault("MINIO_ENDPOINT", "http://localhost:9000")
     os.environ.setdefault("MINIO_ACCESS_KEY", "admin")
     os.environ.setdefault("MINIO_SECRET_KEY", "password123")
-    os.environ.setdefault("MINIO_BRONZE_BUCKET", "ghn-analytics-bronze")
+    os.environ.setdefault("MINIO_BRONZE_BUCKET", "warehouse")
     os.environ.setdefault("TRINO_ENDPOINT", "http://localhost:8080")
     bucket = os.environ["MINIO_BRONZE_BUCKET"]
 

@@ -22,6 +22,8 @@ def test_monitoring_stack_defines_dashboard_six_alarms_and_budget() -> None:
         "ProcessorErrors",
         "WebhookApi5xx",
         "WebhookQueueOldestMessage",
+        "CurationStateMachineFailed",
+        "MaintenanceStateMachineFailed",
     ):
         assert f'"{alarm_name}"' in source, f"Missing required alarm {alarm_name}"
 
@@ -30,6 +32,14 @@ def test_monitoring_stack_defines_dashboard_six_alarms_and_budget() -> None:
     assert "amount=65" in source
     assert 'unit="USD"' in source
     assert "threshold=80" in source
+
+    base_source = (ROOT / "cdk" / "stacks" / "base_stack.py").read_text(encoding="utf-8")
+    assert "{self.stack_name}-raw-{Aws.ACCOUNT_ID}" in base_source
+    assert "{self.stack_name}-curated-{Aws.ACCOUNT_ID}" in base_source
+
+    ingestion_source = (ROOT / "cdk" / "stacks" / "ingestion_stack.py").read_text(encoding="utf-8")
+    assert '"WebhookSecretArn"' in ingestion_source
+    assert '"WebhookDLQUrl"' in ingestion_source
 
 
 def test_monitoring_stack_synthesizes_cloudformation_resources() -> None:

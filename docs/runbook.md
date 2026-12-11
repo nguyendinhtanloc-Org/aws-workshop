@@ -40,7 +40,7 @@ aws secretsmanager put-secret-value \
 ## 3. Cơ chế Watchlist & Đối soát tự động (Reconciliation)
 
 Vì GHN API không có endpoint liệt kê toàn bộ đơn hàng mà chỉ cho tra cứu theo từng `order_code`:
-1. **Ghi danh (`#WATCH`)**: Mỗi khi `WebhookReceiver` nhận sự kiện mới (hoặc chạy `create_demo_order.py`), mã đơn được ghi vào bảng Watchlist với `terminal = false`.
+1. **Ghi danh (`#WATCH`)**: Mỗi khi `WebhookReceiver` nhận sự kiện mới (hoặc chạy `ghn_order_cli.py create`), mã đơn được ghi vào bảng Watchlist với `terminal = false`.
 2. **Đối soát hằng ngày (`03:00 ICT`)**: EventBridge kích hoạt `Reconciler` (`reconciler.py`) quét các đơn có `terminal = false`:
    - Cấp khóa phân tán **Fencing Lease** (`pk = #RECON`, `sk = <order_code>`) trên bảng `ReconciliationState` để chống 2 tiến trình chạy đè nhau.
    - Gọi GHN Order Detail lấy trạng thái mới nhất, băm `business_hash` và đối chiếu với bảng DynamoDB `orders`.
@@ -56,16 +56,30 @@ Vì GHN API không có endpoint liệt kê toàn bộ đơn hàng mà chỉ cho 
 2. Nếu gặp `503 authentication not configured` / `authentication unavailable`: kiểm tra quyền đọc `WebhookSecret` và giá trị secret đã được nạp chưa.
 3. Nếu gặp `503 order detail unavailable` (khi bật `GHN_WEBHOOK_ENRICH_FROM_DETAIL=1`): kiểm tra `GHN_SECRET_ARN`, `GHN_SHOP_ID` hoặc tình trạng GHN Gateway. GHN sẽ tự động gửi lại callback khi nhận mã 5xx.
 
-### 4.2. Cảnh báo `ProcessingDLQNotEmpty` / `WebhookDLQNotEmpty`
-1. **Tuyệt đối không xóa tay message trong DLQ** trước khi đọc nguyên nhân.
-2. Chạy chế độ xem trước (`--dry-run`) để đọc trường `reason` và nội dung đơn lỗi:
+### 4.2. Cảnh báo `ProcessingDLQNotEmpty` / `WebhookDLQNotEmpty` (Chính sách vòng đời dữ liệu lỗi)
+1. **SLA xử lý:** On-call kiểm tra trong vòng **24 giờ** kể từ khi nhận cảnh báo SNS. **Tuyệt đối không xóa tay message trong DLQ** trước khi đọc nguyên nhân.
+2. Chạy chế độ xem trước (`--dry-run`, tự động che PII) để đọc trường `reason` và nội dung đơn lỗi:
    ```bash
    python3 scripts/replay_dlq.py <DLQ_URL> --dry-run
    ```
-3. Khắc phục nguyên nhân gốc (sửa quy tắc chuẩn hóa, cấp lại quyền DynamoDB/KMS...), sau đó đẩy lại vào hàng đợi SQS FIFO:
+3. Khắc phục nguyên nhân gốc (sửa quy tắc chuẩn hóa, cấp lại quyền DynamoDB/KMS...), sau đó đẩy lại vào hàng đợi SQS FIFO (**tối đa 3 lần replay**):
    ```bash
    python3 scripts/replay_dlq.py <DLQ_URL> --target-queue-url <WEBHOOK_FIFO_URL> --limit 100
    ```
+   *(Sau khi replay, DynamoDB cập nhật tức thì `< 1s`; tầng Silver/Gold tự động tổng hợp ở lần chạy Step Functions kế tiếp lúc phút `:15`.)*
+4. **Cách ly Poison-Pill (nếu sửa vẫn lỗi vĩnh viễn):** Dùng cờ `--quarantine` để archive bản ghi sang `s3://<raw>/raw/quarantine/YYYY-MM-DD/<message_id>.json` rồi mới xóa khỏi DLQ (tránh bị SQS tự xóa mất dấu sau 14 ngày). File quarantine tự theo lifecycle của `RawBucket` (**30 ngày nóng → Glacier → tự xóa sau 365 ngày**):
+   ```bash
+   python3 scripts/replay_dlq.py <DLQ_URL> --quarantine --bucket <RAW_BUCKET> --dry-run
+   python3 scripts/replay_dlq.py <DLQ_URL> --quarantine --bucket <RAW_BUCKET>
+   ```
+
+### 4.2b. Dữ liệu lỗi bên trong Lakehouse (`bronze_staging.quarantine_records`) & Dọn Staging
+- Các bản ghi lỗi JSON/schema bị `BronzeProjector` chặn sẽ nằm trong bảng **`bronze_staging.quarantine_records`** (kèm `violation_codes` và `raw_uri`).
+- **Xử lý lại:** Không tự replay mù; dev đọc `violation_codes`, sửa parser/rule rồi chạy lại `BronzeProjector` cho ngày đó (hoặc lần chạy Step Functions kế tiếp lúc phút `:15`).
+- **Vòng đời tự động dọn (02:00 ICT hằng ngày trong `LakehouseMaintenanceStateMachine`):**
+  - `bronze_staging.normalized_orders`: tự động `DELETE` bản ghi > **7 ngày** + `OPTIMIZE`/`VACUUM`.
+  - `bronze_staging.quarantine_records`: tự động `DELETE` bản ghi > **30 ngày** + `OPTIMIZE`/`VACUUM` (bản gốc vẫn còn trên S3 Raw Glacier 365 ngày).
+  - Toàn bộ bảng Silver & Gold (`orders`, `order_events`, `delivery_kpis`, `shop_daily_kpis`, `route_kpis`): `OPTIMIZE` + `VACUUM` hằng ngày.
 
 ### 4.3. Cảnh báo `WebhookQueueOldestMessage > 300s` (Tồn đọng hàng đợi)
 1. Kiểm tra cảnh báo `ProcessorErrors` và log của hàm `Processor`.
@@ -134,6 +148,9 @@ python3 scripts/validate_env.py
 python3 scripts/build_lambdas.py
 cdk diff --app "python cdk/app.py"
 cdk deploy --all --app "python cdk/app.py"
+
+# Khởi tạo / đồng bộ 3 bảng Dimension Star Schema trên AWS Athena ngay sau lần deploy đầu tiên
+python3 scripts/sync_dimensions.py --target athena --workgroup ghn-analytics
 ```
 
 Các bucket S3 (`Raw`, `Curated`), bảng DynamoDB và Secrets Manager đều đặt `RemovalPolicy.RETAIN` nên an toàn khi rollback CloudFormation.

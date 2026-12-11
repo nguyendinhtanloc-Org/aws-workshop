@@ -19,7 +19,7 @@ Module này xây dựng toàn bộ **tầng phân tích Lakehouse (Medallion Arc
   - [sql/04_maintenance.sql](../../sql/04_maintenance.sql) — Bảo trì nén file nhỏ (`OPTIMIZE BIN_PACK`) và dọn snapshot cũ (`VACUUM` / `expire_snapshots`).
 - **Runtime & Local Lakehouse Scripts:**
   - [src/shared/trino_client.py](../../src/shared/trino_client.py) — Client HTTP kết nối Trino `/v1/statement`, chờ truy vấn hoàn tất và bắt lỗi commit Iceberg.
-  - [src/lambda/processor/bronze.py](../../src/lambda/processor/bronze.py) — Ghi file JSON gốc vào MinIO Bronze và commit metadata sự kiện vào `iceberg.bronze.ghn_events`.
+  - [src/lambda/processor/bronze.py](../../src/lambda/processor/bronze.py) — Ghi file JSON gốc vào `s3://warehouse/bronze_staging/raw/` và commit metadata sự kiện vào `iceberg.bronze_staging.ghn_events` (cột cuối `raw_uri`).
   - [scripts/init_lakehouse_local.py](../../scripts/init_lakehouse_local.py) — Khởi tạo idempotent các schema/bảng Iceberg local qua Trino (tự động `ALTER TABLE` nâng cấp cột mới không mất dữ liệu).
   - [scripts/project_bronze_to_staging.py](../../scripts/project_bronze_to_staging.py) — Đọc metadata Bronze + JSON trên MinIO, tính `delivery_attempt`, `phase_rank`, `lead_time_hours`, ép kiểu `Decimal` và `MERGE` vào `iceberg.bronze_staging.normalized_orders`.
   - [scripts/run_lakehouse_local.py](../../scripts/run_lakehouse_local.py) — Thực thi tuần tự `silver_order_events` → `silver_orders` → `gold_kpis` và hỗ trợ `--maintain` chạy `OPTIMIZE` + `expire_snapshots`.
@@ -35,7 +35,8 @@ Module này xây dựng toàn bộ **tầng phân tích Lakehouse (Medallion Arc
 
 | Chiều | Nguồn / Đích | Định dạng & Hợp đồng |
 |---|---|---|
-| **Đầu vào** | MinIO bucket `ghn-analytics-bronze` + bảng `iceberg.bronze.ghn_events` | Mỗi dòng metadata chứa `event_id`, `order_code`, `status`, `event_time`, `ingest_time`, `raw_uri`, `raw_sha256` trỏ tới JSON đơn đã chuẩn hóa. |
+| **Đầu vào** | MinIO bucket `warehouse` (`bronze_staging/raw/*.json`) + bảng `iceberg.bronze_staging.ghn_events` | Mỗi dòng metadata chứa `event_id`, `order_code`, `status`, `event_time`, `ingest_time`, `raw_sha256` và cột cuối `raw_uri` trỏ tới JSON đơn đã chuẩn hóa. |
+| **Cách ly lỗi (Quarantine)** | `iceberg.bronze_staging.quarantine_records` | Cách ly bản ghi sai kiểu dữ liệu, ngoài khoảng hợp lệ hoặc sai mã trạng thái kèm `failed_rules`, `error_detail`, `raw_uri`. |
 | **Trung gian** | `iceberg.bronze_staging.normalized_orders` | Bản ghi phẳng đã chuẩn hóa kiểu dữ liệu (`timestamp`, `date`, `decimal`), bổ sung `delivery_attempt`, `phase_rank`, `lead_time_hours`. |
 | **Đầu ra Silver** | `iceberg.ghn_analytics.order_events` & `iceberg.ghn_analytics.orders` | `order_events`: lịch sử chuyển trạng thái duy nhất theo `(order_code, status, updated_at, created_date)`. `orders`: đúng 1 dòng trạng thái mới nhất/hợp lệ nhất cho mỗi `(order_code, created_date)`. |
 | **Đầu ra Gold** | `iceberg.ghn_analytics.delivery_kpis` | Tổng hợp KPI theo ngày (`total_orders`, `delivered_orders`, `returned_orders`, `failed_orders`, `avg_lead_time_hours`, `total_cod_amount`), **không chứa PII**. |
@@ -48,7 +49,7 @@ Module này xây dựng toàn bộ **tầng phân tích Lakehouse (Medallion Arc
 Với sản lượng ~30.000 đơn/ngày (~1.250 bản ghi/giờ), chạy cụm Glue PySpark định kỳ tốn \$30–\$60/tháng cùng 2–3 phút khởi động container. Chuyển sang **Athena v3 `MERGE INTO` trực tiếp trên Apache Iceberg** kết hợp phân vùng (`created_date`) giúp mỗi lần merge chỉ quét vài chục MB → chi phí giảm xuống dưới **\$2/tháng**.
 
 ### 3.2. Tách biệt Bronze bất biến và Bronze Staging có thể dựng lại
-- `iceberg.bronze.ghn_events` chỉ lưu metadata bất biến + đường dẫn `raw_uri` JSON gốc → không bao giờ mất dữ liệu gốc nếu công thức biến đổi thay đổi.
+- `iceberg.bronze_staging.ghn_events` chỉ lưu metadata bất biến + đường dẫn `raw_uri` (cột cuối) trỏ về `s3://warehouse/bronze_staging/raw/*.json` → không bao giờ mất dữ liệu gốc nếu công thức biến đổi thay đổi, và `raw_uri` được giữ xuyên suốt lên tận Silver (`order_events`, `orders`).
 - `scripts/project_bronze_to_staging.py` đọc lại JSON từ `raw_uri`, tái sử dụng đúng hàm `_compute_delivery_attempt` và `PHASE_RANK` của Processor ([transformer.py](../../src/lambda/processor/transformer.py)) và dùng `MERGE INTO ... ON t.event_id = s.event_id` để đồng bộ **idempotent** sang `bronze_staging`.
 
 ### 3.3. Đồng bộ Two-Level State Machine và chống lỗi cardinality của Iceberg `MERGE`
@@ -88,7 +89,7 @@ python3 scripts/init_lakehouse_local.py
 python3 scripts/smoke_local_pipeline.py --status delivered --minio
 ```
 
-- **Bên dưới hệ thống làm gì?** Tạo 1 webhook mẫu trạng thái `delivered`, đẩy vào SQS FIFO LocalStack, gọi Processor ghi đồng thời vào DynamoDB `orders` và MinIO Bronze (lưu file `raw/<event_date>_<ingest_time>_<event_id>.json` + `MERGE` 1 dòng vào `iceberg.bronze.ghn_events`). Sau đó bắn lại bản tin trùng để kiểm chứng duplicate = 1.
+- **Bên dưới hệ thống làm gì?** Tạo 1 webhook mẫu trạng thái `delivered`, đẩy vào SQS FIFO LocalStack, gọi Processor ghi đồng thời vào DynamoDB `orders` và MinIO `warehouse` (lưu file `bronze_staging/raw/<event_date>_<ingest_time>_<event_id>.json` + `MERGE` 1 dòng vào `iceberg.bronze_staging.ghn_events`). Sau đó bắn lại bản tin trùng để kiểm chứng duplicate = 1.
 - **Kết quả kỳ vọng:** Toàn bộ dòng `[PASS]` và kết thúc bằng `Smoke test PASSED for order DEMO-...`.
 
 ### Bước 3 — Chiếu dữ liệu từ Bronze sang Bronze Staging
@@ -97,7 +98,7 @@ python3 scripts/smoke_local_pipeline.py --status delivered --minio
 python3 scripts/project_bronze_to_staging.py --date $(date -u +%F)
 ```
 
-- **Bên dưới hệ thống làm gì?** Truy vấn `iceberg.bronze.ghn_events`, tải từng JSON `raw_uri` từ MinIO, tính `delivery_attempt` (từ `log`), `phase_rank`, `lead_time_hours`, ép kiểu số sang `Decimal`, rồi `MERGE INTO iceberg.bronze_staging.normalized_orders` theo `event_id`.
+- **Bên dưới hệ thống làm gì?** Truy vấn `iceberg.bronze_staging.ghn_events`, tải từng JSON `raw_uri` từ MinIO `warehouse`, kiểm tra chất lượng dữ liệu (cách ly dòng lỗi vào `iceberg.bronze_staging.quarantine_records`), tính `delivery_attempt` (từ `log`), `phase_rank`, `lead_time_hours`, ép kiểu số sang `Decimal`, rồi `MERGE INTO iceberg.bronze_staging.normalized_orders` theo `event_id`.
 - **Kết quả kỳ vọng:**
   ```text
   [PASS] Bronze projection complete: scanned=... projected=... skipped=0 for YYYY-MM-DD
@@ -157,7 +158,7 @@ python3 scripts/run_lakehouse_local.py --maintain --retention 7d
 
 | Hạng mục | Môi trường Local (Docker) | Môi trường AWS (CDK) |
 |---|---|---|
-| **Object Storage** | MinIO (`warehouse`, `ghn-analytics-bronze`) | S3 `DataBucketName` (`raw/`, `bronze/`, `silver/`, `gold/`) + bucket k?t qu? Athena ([BaseStack](../../cdk/stacks/base_stack.py)) |
+| **Object Storage** | MinIO (`warehouse` thống nhất cho `bronze_staging`, Silver & Gold) | S3 `CuratedBucket` + `AthenaResultsBucket` ([BaseStack](../../cdk/stacks/base_stack.py)) |
 | **Catalog** | Iceberg REST Catalog (`:8181`) | AWS Glue Data Catalog `ghn_analytics` & `bronze_staging` ([AnalyticsStack](../../cdk/stacks/analytics_stack.py)) |
 | **SQL Query Engine** | Trino 435 (`:8080`) | Amazon Athena Engine v3 Workgroup `ghn-analytics` |
 | **Điều phối lịch chạy** | `run_lakehouse_local.py --date ... --gold` & `--maintain` | **Sẵn sàng deploy:** 2 AWS Step Functions (`LakehouseCurationStateMachine` chạy mỗi giờ tại `:15`, `LakehouseMaintenanceStateMachine` chạy `OPTIMIZE`/`VACUUM` lúc `02:00 ICT`) |

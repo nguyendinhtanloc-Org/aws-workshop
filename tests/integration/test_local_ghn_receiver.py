@@ -113,7 +113,7 @@ def bronze_storage(monkeypatch):
     try:
         yield client, bucket
     finally:
-        execute_sql(f"DROP TABLE IF EXISTS iceberg.bronze.{iceberg_table}")
+        execute_sql(f"DROP TABLE IF EXISTS iceberg.bronze_staging.{iceberg_table}")
         for obj in client.list_objects_v2(Bucket=bucket).get("Contents", []):
             client.delete_object(Bucket=bucket, Key=obj["Key"])
         client.delete_bucket(Bucket=bucket)
@@ -196,7 +196,7 @@ def test_real_http_localstack_duplicate_and_failures(local_http, monkeypatch, br
 
         # Simulate a lost catalog entry while keeping all MinIO objects.
         execute_sql(
-            "CALL iceberg.system.unregister_table(schema_name => 'bronze', "
+            "CALL iceberg.system.unregister_table(schema_name => 'bronze_staging', "
             f"table_name => '{os.environ['BRONZE_ICEBERG_TABLE']}')"
         )
         prepare_table.cache_clear()
@@ -216,16 +216,16 @@ def test_real_http_localstack_duplicate_and_failures(local_http, monkeypatch, br
         )
         assert consume_one(sqs, queue_url, processor.lambda_handler, wait=2)
         keys = [obj["Key"] for obj in minio.list_objects_v2(Bucket=bronze_bucket)["Contents"]]
-        raw_keys = [key for key in keys if key.startswith("bronze/json/")]
+        raw_keys = [key for key in keys if key.startswith("bronze_staging/raw/")]
         assert len(raw_keys) == 1
         raw_key = raw_keys[0]
-        assert raw_key.startswith("bronze/json/2026-11-17_")
+        assert raw_key.startswith("bronze_staging/raw/2026-11-17_")
         assert raw_key.endswith(".json")
         raw = minio.get_object(Bucket=bronze_bucket, Key=raw_key)["Body"].read()
         assert json.loads(raw) == record
         rows = execute_sql(
             "SELECT raw_uri, source, order_code, CAST(event_date AS varchar) "
-            f"FROM iceberg.bronze.{os.environ['BRONZE_ICEBERG_TABLE']}"
+            f"FROM iceberg.bronze_staging.{os.environ['BRONZE_ICEBERG_TABLE']}"
         )
         assert rows == [[f"s3://{bronze_bucket}/{raw_key}", "ghn_webhook", code, "2026-11-17"]]
         assert any(key.endswith(".metadata.json") for key in keys)

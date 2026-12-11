@@ -83,5 +83,6 @@ if not minimal:
     )
     analytics.add_dependency(base)
     monitoring.add_dependency(base)
+    monitoring.add_dependency(analytics)
 
 app.synth()

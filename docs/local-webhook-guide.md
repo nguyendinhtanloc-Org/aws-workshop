@@ -100,7 +100,7 @@ python3 scripts/verify_webhook_replay.py
 4. Tích chọn quyền sự kiện `create`, `switch_status`, `update_weight` → Lưu cấu hình (portal có thể cần tối đa ~15 phút trong lần lưu đầu tiên).
 5. Tạo 1 đơn hàng mẫu trên GHN Staging:
    ```bash
-   python3 scripts/create_demo_order.py --client-order-code STAGING-DEMO-001
+   python3 scripts/ghn_order_cli.py create --client-order-code STAGING-DEMO-001
    ```
 6. Khi thấy log `order_code=<MA_DON> ... result=200` trên cửa sổ `serve_webhook_local.py`, chạy xử lý và kiểm tra dữ liệu:
    ```bash

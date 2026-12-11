@@ -31,7 +31,26 @@ from shared.lakehouse import render_sql  # noqa: E402
 
 
 def _load_athena_sql(filename: str) -> str:
-    return render_sql((_ROOT / "sql" / filename).read_text(encoding="utf-8"), "athena")
+    """Read a SQL file, inject rolling partition pruning, and render for Athena."""
+    raw = (_ROOT / "sql" / filename).read_text(encoding="utf-8")
+    window = "current_date - INTERVAL '14' DAY"
+    if "WHERE 1 = 1" in raw:
+        raw = raw.replace("WHERE 1 = 1", f"WHERE o.created_date >= {window}", 1)
+    elif "/* created_date_filter */" in raw:
+        raw = raw.replace("/* created_date_filter */", f"WHERE created_date >= {window}", 1)
+    elif "FROM iceberg.bronze_staging.normalized_orders n" in raw:
+        raw = raw.replace(
+            "FROM iceberg.bronze_staging.normalized_orders n",
+            f"FROM iceberg.bronze_staging.normalized_orders n WHERE n.created_date >= {window}",
+            1,
+        )
+    elif "FROM iceberg.bronze_staging.normalized_orders" in raw:
+        raw = raw.replace(
+            "FROM iceberg.bronze_staging.normalized_orders",
+            f"FROM iceberg.bronze_staging.normalized_orders WHERE created_date >= {window}",
+            1,
+        )
+    return render_sql(raw, "athena")
 
 
 class AnalyticsStack(Stack):
@@ -103,14 +122,29 @@ class AnalyticsStack(Stack):
             log_retention=base.log_retention,
             environment={
                 "RAW_BUCKET_NAME": base.raw_bucket.bucket_name,
+                "CURATED_BUCKET_NAME": base.curated_bucket.bucket_name,
                 "ATHENA_WORKGROUP": self.workgroup.ref,
             },
         )
         base.raw_bucket.grant_read(self.bronze_projector, "raw/*")
         self._grant_athena_permissions(
-            self.bronze_projector, base,
-            write_paths=("bronze/normalized_orders",),
-            write_tables=("bronze_staging/normalized_orders",),
+            self.bronze_projector,
+            base,
+            write_paths=("iceberg/bronze_staging", "iceberg/ghn_analytics"),
+            write_tables=(
+                "bronze_staging/normalized_orders",
+                "bronze_staging/quarantine_records",
+                "ghn_analytics/order_events",
+                "ghn_analytics/orders",
+                "ghn_analytics/delivery_kpis",
+                "ghn_analytics/dim_shops",
+                "ghn_analytics/dim_provinces",
+                "ghn_analytics/dim_services",
+                "ghn_analytics/shop_daily_kpis",
+                "ghn_analytics/route_kpis",
+                "ghn_analytics/orders_masked",
+            ),
+            create_tables=True,
         )
 
         project_staging = tasks.LambdaInvoke(
@@ -147,11 +181,22 @@ class AnalyticsStack(Stack):
             ),
             timeout=Duration.minutes(30),
         )
-        base.raw_bucket.grant_read(self.curation_state_machine, "bronze/normalized_orders/*")
-        base.raw_bucket.grant_read(self.curation_state_machine, "silver/dimensions/*")
+        base.curated_bucket.grant_read(
+            self.curation_state_machine, "iceberg/bronze_staging/normalized_orders/*"
+        )
+        base.curated_bucket.grant_read(
+            self.curation_state_machine, "iceberg/ghn_analytics/dim_*"
+        )
         self._grant_athena_permissions(
-            self.curation_state_machine, base,
-            write_paths=("silver/order_events", "silver/orders", "gold"),
+            self.curation_state_machine,
+            base,
+            write_paths=(
+                "iceberg/ghn_analytics/order_events",
+                "iceberg/ghn_analytics/orders",
+                "iceberg/ghn_analytics/delivery_kpis",
+                "iceberg/ghn_analytics/shop_daily_kpis",
+                "iceberg/ghn_analytics/route_kpis",
+            ),
             write_tables=tuple(
                 f"ghn_analytics/{name}" for name in (
                     "order_events", "orders", "delivery_kpis", "shop_daily_kpis", "route_kpis",
@@ -176,33 +221,76 @@ class AnalyticsStack(Stack):
         )
 
         # --- Step Functions: Daily Iceberg maintenance (02:00 ICT) -----------
-        optimize_orders = self._athena_step(
-            "OptimizeOrders",
-            "OPTIMIZE ghn_analytics.orders REWRITE DATA USING BIN_PACK",
+        prune_staging = self._athena_step(
+            "PruneBronzeStaging",
+            render_sql(
+                "DELETE FROM bronze_staging.normalized_orders "
+                "WHERE ingest_time < current_timestamp - INTERVAL '7' DAY",
+                "athena",
+            ),
         )
-        optimize_events = self._athena_step(
-            "OptimizeOrderEvents",
-            "OPTIMIZE ghn_analytics.order_events REWRITE DATA USING BIN_PACK",
+        prune_quarantine = self._athena_step(
+            "PruneQuarantineRecords",
+            render_sql(
+                "DELETE FROM bronze_staging.quarantine_records "
+                "WHERE ingest_time < current_timestamp - INTERVAL '30' DAY",
+                "athena",
+            ),
         )
-        vacuum_orders = self._athena_step("VacuumOrders", "VACUUM ghn_analytics.orders")
-        vacuum_events = self._athena_step(
-            "VacuumOrderEvents", "VACUUM ghn_analytics.order_events"
-        )
+        maintenance_steps: list[sfn.IChainable] = [
+            prune_staging,
+            prune_quarantine,
+        ]
+        for step_prefix, table_name in (
+            ("Staging", "bronze_staging.normalized_orders"),
+            ("Quarantine", "bronze_staging.quarantine_records"),
+            ("Orders", "ghn_analytics.orders"),
+            ("OrderEvents", "ghn_analytics.order_events"),
+            ("DeliveryKpis", "ghn_analytics.delivery_kpis"),
+            ("ShopDailyKpis", "ghn_analytics.shop_daily_kpis"),
+            ("RouteKpis", "ghn_analytics.route_kpis"),
+        ):
+            maintenance_steps.append(
+                self._athena_step(
+                    f"Optimize{step_prefix}",
+                    f"OPTIMIZE {table_name} REWRITE DATA USING BIN_PACK",
+                )
+            )
+            maintenance_steps.append(
+                self._athena_step(f"Vacuum{step_prefix}", f"VACUUM {table_name}")
+            )
+
+        chain = sfn.Chain.start(maintenance_steps[0])
+        for nxt in maintenance_steps[1:]:
+            chain = chain.next(nxt)
 
         self.maintenance_state_machine = sfn.StateMachine(
             self,
             "LakehouseMaintenanceStateMachine",
-            definition_body=sfn.DefinitionBody.from_chainable(
-                optimize_orders.next(optimize_events)
-                .next(vacuum_orders)
-                .next(vacuum_events)
-            ),
+            definition_body=sfn.DefinitionBody.from_chainable(chain),
             timeout=Duration.minutes(30),
         )
         self._grant_athena_permissions(
-            self.maintenance_state_machine, base,
-            write_paths=("silver/order_events", "silver/orders"),
-            write_tables=("ghn_analytics/order_events", "ghn_analytics/orders"),
+            self.maintenance_state_machine,
+            base,
+            write_paths=(
+                "iceberg/bronze_staging/normalized_orders",
+                "iceberg/bronze_staging/quarantine_records",
+                "iceberg/ghn_analytics/orders",
+                "iceberg/ghn_analytics/order_events",
+                "iceberg/ghn_analytics/delivery_kpis",
+                "iceberg/ghn_analytics/shop_daily_kpis",
+                "iceberg/ghn_analytics/route_kpis",
+            ),
+            write_tables=(
+                "bronze_staging/normalized_orders",
+                "bronze_staging/quarantine_records",
+                "ghn_analytics/orders",
+                "ghn_analytics/order_events",
+                "ghn_analytics/delivery_kpis",
+                "ghn_analytics/shop_daily_kpis",
+                "ghn_analytics/route_kpis",
+            ),
             vacuum=True,
         )
 
@@ -232,6 +320,7 @@ class AnalyticsStack(Stack):
         )
 
     def _athena_step(self, step_id: str, query_string: str) -> sfn.CustomState:
+        """Create a synchronous Athena v3 query step with transient-error retry and least-privilege IAM."""
         # Keep the optimized integration without the L2's wildcard S3 and Glue delete grants.
         return sfn.CustomState(
             self,
@@ -244,20 +333,38 @@ class AnalyticsStack(Stack):
                     "WorkGroup": self.workgroup.ref,
                     "QueryExecutionContext": {"Database": self.database.ref},
                 },
+                "Retry": [
+                    {
+                        "ErrorEquals": [
+                            "Athena.TooManyRequestsException",
+                            "Athena.InternalServerException",
+                            "States.TaskFailed",
+                        ],
+                        "IntervalSeconds": 10,
+                        "MaxAttempts": 2,
+                        "BackoffRate": 2.0,
+                    }
+                ],
             },
         )
 
     def _grant_athena_permissions(
-        self, grantee: iam.IGrantable, base: BaseStack, *,
-        write_paths: tuple[str, ...], write_tables: tuple[str, ...],
-        read_tables: tuple[str, ...] = (), vacuum: bool = False,
+        self,
+        grantee: iam.IGrantable,
+        base: BaseStack,
+        *,
+        write_paths: tuple[str, ...],
+        write_tables: tuple[str, ...],
+        read_tables: tuple[str, ...] = (),
+        vacuum: bool = False,
+        create_tables: bool = False,
     ) -> None:
         """Grant S3, Glue Data Catalog, and Athena workgroup permissions."""
         for path in write_paths:
-            base.raw_bucket.grant_read(grantee, f"{path}/*")
-            base.raw_bucket.grant_put(grantee, f"{path}/*")
+            base.curated_bucket.grant_read(grantee, f"{path}/*")
+            base.curated_bucket.grant_put(grantee, f"{path}/*")
             if vacuum:
-                base.raw_bucket.grant_delete(grantee, f"{path}/*")
+                base.curated_bucket.grant_delete(grantee, f"{path}/*")
         base.athena_results_bucket.grant_read(grantee, "athena-results/*")
         base.athena_results_bucket.grant_put(grantee, "athena-results/*")
 
@@ -274,9 +381,12 @@ class AnalyticsStack(Stack):
                 ],
             )
         write_databases = sorted({table.split("/")[0] for table in write_tables})
+        write_actions = ["glue:GetDatabase", "glue:GetTable", "glue:UpdateTable"]
+        if create_tables:
+            write_actions.append("glue:CreateTable")
         iam.Grant.add_to_principal(
             grantee=grantee,
-            actions=["glue:GetDatabase", "glue:GetTable", "glue:UpdateTable"],
+            actions=write_actions,
             resource_arns=[
                 f"{glue_arn}:catalog",
                 *(f"{glue_arn}:database/{name}" for name in write_databases),
