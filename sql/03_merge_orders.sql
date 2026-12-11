@@ -28,7 +28,8 @@ USING (
         to_province_id,
         to_district_id,
         service_type_id,
-        payment_type_id
+        payment_type_id,
+        raw_uri
     FROM (
         SELECT enriched.*,
             ROW_NUMBER() OVER (
@@ -47,6 +48,7 @@ USING (
                     'exception', 'lost', 'damage', 'scrap'
                 )) AS is_terminal
             FROM iceberg.bronze_staging.normalized_orders n
+            /* created_date_filter */
         ) enriched
     )
     WHERE rn = 1
@@ -83,7 +85,8 @@ WHEN MATCHED AND (
         to_district_id = COALESCE(source.to_district_id, target.to_district_id),
         service_type_id = COALESCE(source.service_type_id, target.service_type_id),
         payment_type_id = COALESCE(source.payment_type_id, target.payment_type_id),
-        ingested_at = current_timestamp
+        ingested_at = current_timestamp,
+        raw_uri = COALESCE(source.raw_uri, target.raw_uri)
 WHEN NOT MATCHED THEN
     INSERT (
         order_code, client_order_code, shop_id, status, is_terminal, 
@@ -91,7 +94,7 @@ WHEN NOT MATCHED THEN
         updated_at, delivered_at, weight, shipping_fee, 
         cod_amount, lead_time_hours, to_name, to_phone, 
         to_address, from_province_id, to_province_id, to_district_id,
-        service_type_id, payment_type_id, is_redacted, redacted_at, ingested_at
+        service_type_id, payment_type_id, is_redacted, redacted_at, ingested_at, raw_uri
     )
     VALUES (
         source.order_code, source.client_order_code, source.shop_id, source.status, source.is_terminal, 
@@ -99,6 +102,6 @@ WHEN NOT MATCHED THEN
         source.updated_at, source.delivered_at, source.weight, source.shipping_fee, 
         source.cod_amount, source.lead_time_hours, source.to_name, source.to_phone, 
         source.to_address, source.from_province_id, source.to_province_id, source.to_district_id,
-        source.service_type_id, source.payment_type_id, false, NULL, current_timestamp
+        source.service_type_id, source.payment_type_id, false, NULL, current_timestamp, source.raw_uri
     );
 

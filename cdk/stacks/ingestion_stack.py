@@ -29,6 +29,7 @@ class IngestionStack(Stack):
         **props: Any,
     ) -> None:
         super().__init__(scope, construct_id, **props)
+        schedules_enabled = str(self.node.try_get_context("ingestion_schedules")).lower() == "true"
 
         self.ghn_secret = secretsmanager.Secret(
             self,
@@ -70,6 +71,7 @@ class IngestionStack(Stack):
         self.master_data_schedule = events.Rule(
             self,
             "MasterDataSchedule",
+            enabled=schedules_enabled,
             schedule=events.Schedule.cron(hour="2", minute="0"),
             description="Daily refresh of provinces, districts, wards",
         )
@@ -104,6 +106,8 @@ class IngestionStack(Stack):
             sort_key=dynamodb.Attribute(name="sk", type=dynamodb.AttributeType.STRING),
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
             point_in_time_recovery=True,
+            time_to_live_attribute="ttl",
+            encryption=dynamodb.TableEncryption.AWS_MANAGED,
             removal_policy=RemovalPolicy.RETAIN,
         )
         self.webhook_secret = secretsmanager.Secret(self, "WebhookSecret")
@@ -117,6 +121,7 @@ class IngestionStack(Stack):
             "WebhookReceiver",
             code_path="build/lambda-ingestor",
             handler="webhook_handler.lambda_handler",
+            reserved_concurrent_executions=10,
             log_retention=base.log_retention,
             environment={
                 **shared,
@@ -130,7 +135,16 @@ class IngestionStack(Stack):
         )
         self.webhook_secret.grant_read(self.webhook)
         self.ghn_secret.grant_read(self.webhook)
-        self.api = apigateway.LambdaRestApi(self, "WebhookApi", handler=self.webhook, proxy=False)
+        self.api = apigateway.LambdaRestApi(
+            self,
+            "WebhookApi",
+            handler=self.webhook,
+            proxy=False,
+            deploy_options=apigateway.StageOptions(
+                throttling_rate_limit=100,
+                throttling_burst_limit=200,
+            ),
+        )
         self.api.root.add_resource("webhook").add_method("POST")
         self.reconciler = PipelineLambdaFunction(
             self,
@@ -151,23 +165,27 @@ class IngestionStack(Stack):
             },
         )
         self.ghn_secret.grant_read(self.reconciler)
-        self.recon_state.grant_read_write_data(self.reconciler)
-        base.orders_table.grant_read_data(self.reconciler)
+        self.recon_state.grant(self.reconciler, "dynamodb:UpdateItem")
+        base.orders_table.grant(self.reconciler, "dynamodb:Query")
+        base.watchlist_table.grant(self.webhook, "dynamodb:UpdateItem")
+        base.watchlist_table.grant(self.reconciler, "dynamodb:Query", "dynamodb:UpdateItem")
         for function in (self.webhook, self.reconciler):
-            base.raw_bucket.grant_put(function)
-            base.watchlist_table.grant_read_write_data(function)
+            base.raw_bucket.grant_put(function, "raw/*")
             self.webhook_queue.grant_send_messages(function)
         self.recon_schedule = events.Rule(
             self,
             "ReconciliationSchedule",
+            enabled=schedules_enabled,
             schedule=events.Schedule.cron(hour="20", minute="0"),
             description="Daily reconciliation at 03:00 Asia/Ho_Chi_Minh",
         )
         self.recon_schedule.add_target(targets.LambdaFunction(self.reconciler))
         CfnOutput(self, "WebhookUrl", value=self.api.url + "webhook")
+        CfnOutput(self, "WebhookSecretArn", value=self.webhook_secret.secret_arn)
         CfnOutput(self, "WebhookQueueUrl", value=self.webhook_queue.queue_url)
         CfnOutput(self, "WebhookQueueArn", value=self.webhook_queue.queue_arn)
+        CfnOutput(self, "WebhookDLQUrl", value=self.webhook_dlq.queue_url)
         CfnOutput(self, "ReconcilerName", value=self.reconciler.function_name)
-
         CfnOutput(self, "MasterDataFunctionName", value=self.master_data.function_name)
         CfnOutput(self, "IngestDLQUrl", value=self.ingest_dlq.queue_url)
+        CfnOutput(self, "GhnApiSecretArn", value=self.ghn_secret.secret_arn)

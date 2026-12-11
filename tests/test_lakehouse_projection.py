@@ -21,7 +21,6 @@ import simulate_webhook  # noqa: E402
 import sync_dimensions  # noqa: E402
 from demo_lakehouse_dataset import build_demo_events  # noqa: E402
 from project_bronze_to_staging import project_record  # noqa: E402
-from run_lakehouse_local import TERMINAL_STATUS_SQL  # noqa: E402
 
 
 def test_project_record_computes_attempt_and_lead_time() -> None:
@@ -47,7 +46,7 @@ def test_project_record_computes_attempt_and_lead_time() -> None:
         event_id="evt-1",
         source="ghn_webhook",
         ingest_time="2026-12-02 01:00:00 UTC",
-        raw_uri="s3://ghn-analytics-bronze/raw/evt-1.json",
+        raw_uri="s3://warehouse/bronze_staging/raw/evt-1.json",
         raw_sha256="abc123",
     )
     assert staged["created_date"] == "2026-12-01"
@@ -62,10 +61,11 @@ def test_project_record_computes_attempt_and_lead_time() -> None:
 
 
 def test_terminal_status_sql_excludes_retryable_failures() -> None:
+    terminal_sql = (ROOT / 'sql' / '03_merge_orders.sql').read_text(encoding='utf-8')
     for retryable in ("'failed'", "'delivery_fail'", "'return_fail'", "'returning'"):
-        assert retryable not in TERMINAL_STATUS_SQL
+        assert retryable not in terminal_sql
     for terminal in ("'delivered'", "'returned'", "'cancel'", "'cancelled'", "'exception'", "'lost'", "'damage'", "'scrap'"):
-        assert terminal in TERMINAL_STATUS_SQL
+        assert terminal in terminal_sql
 
 
 def test_silver_merge_sql_uses_qualified_staging_table() -> None:
@@ -123,7 +123,10 @@ def test_demo_lakehouse_dataset_covers_all_lifecycle_flows() -> None:
 
 
 def test_init_lakehouse_evolves_missing_orders_redaction_columns() -> None:
+    import os
+
     executed: list[str] = []
+    bronze_bucket = os.environ.get("MINIO_BRONZE_BUCKET", "warehouse")
 
     def fake_execute(sql: str) -> list[list[str]]:
         executed.append(sql)
@@ -131,15 +134,28 @@ def test_init_lakehouse_evolves_missing_orders_redaction_columns() -> None:
             return [["event_id"], ["order_code"]]
         if sql == "DESCRIBE iceberg.ghn_analytics.delivery_kpis":
             return [["created_date"], ["total_orders"]]
+        if sql == "DESCRIBE iceberg.ghn_analytics.order_events":
+            return [["order_code"], ["status"]]
         if sql == "DESCRIBE iceberg.ghn_analytics.orders":
             return [["order_code"], ["status"]]
+        if sql.startswith("SHOW CREATE TABLE"):
+            return [[f"CREATE TABLE ... LOCATION 's3://{bronze_bucket}/bronze_staging/ghn_events'"]]
         if sql.startswith("SHOW TABLES"):
             return [["orders"]]
         return []
 
-    with patch.object(init_lakehouse_local, "execute_sql", side_effect=fake_execute):
-        assert init_lakehouse_local.main() == 0
+    sys.path.insert(0, str(ROOT / "src" / "lambda" / "processor"))
+    import bronze
 
+    bronze.prepare_table.cache_clear()
+    with (
+        patch.object(init_lakehouse_local, "execute_sql", side_effect=fake_execute),
+        patch.object(bronze, "execute_sql", side_effect=fake_execute),
+    ):
+        assert init_lakehouse_local.main(["--env", "local"]) == 0
+
+    assert any("ALTER TABLE iceberg.ghn_analytics.order_events ADD COLUMN raw_uri varchar" in s for s in executed)
+    assert any("ALTER TABLE iceberg.ghn_analytics.orders ADD COLUMN raw_uri varchar" in s for s in executed)
     assert any("ALTER TABLE iceberg.ghn_analytics.orders ADD COLUMN is_redacted boolean" in s for s in executed)
     assert any("ALTER TABLE iceberg.ghn_analytics.orders ADD COLUMN redacted_at timestamp(6) with time zone" in s for s in executed)
     for table in ("iceberg.bronze_staging.normalized_orders", "iceberg.ghn_analytics.orders"):
@@ -173,8 +189,11 @@ def test_redact_iceberg_filters_by_created_date_and_is_idempotent() -> None:
 def test_silver_orders_merge_fences_redacted_rows() -> None:
     sql_03 = (ROOT / "sql" / "03_merge_orders.sql").read_text(encoding="utf-8")
     assert "COALESCE(target.is_redacted, false) = false" in sql_03
-    runner = (ROOT / "scripts" / "run_lakehouse_local.py").read_text(encoding="utf-8")
-    assert "NOT COALESCE(t.is_redacted, false)" in runner
+    with patch.object(run_lakehouse_local, "execute_sql") as execute:
+        run_lakehouse_local.silver_orders("2026-12-01")
+    sql = execute.call_args.args[0]
+    assert "COALESCE(target.is_redacted, false) = false" in sql
+    assert "WHERE created_date = DATE '2026-12-01'" in sql
 
 
 def test_aws_and_local_ddl_column_parity() -> None:
@@ -183,7 +202,7 @@ def test_aws_and_local_ddl_column_parity() -> None:
     def extract_tables(sql_text: str) -> dict[str, list[str]]:
         tables: dict[str, list[str]] = {}
         pattern = re.compile(
-            r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(?:iceberg\.)?([a-z0-9_]+\.[a-z0-9_]+)\s*\((.*?)\)\s*(?:PARTITIONED|LOCATION|WITH|TBLPROPERTIES)",
+            r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(?:iceberg\.)?([a-z0-9_]+\.[a-z0-9_]+)\s*\((.*?)\n\)\s*(?:PARTITIONED|LOCATION|WITH|TBLPROPERTIES)",
             re.IGNORECASE | re.DOTALL,
         )
         for match in pattern.finditer(sql_text):
@@ -200,6 +219,7 @@ def test_aws_and_local_ddl_column_parity() -> None:
     local_tables = extract_tables((ROOT / "sql" / "06_create_local_lakehouse.sql").read_text(encoding="utf-8"))
     assert set(aws_tables) == {
         "bronze_staging.normalized_orders",
+        "bronze_staging.quarantine_records",
         "ghn_analytics.order_events",
         "ghn_analytics.orders",
         "ghn_analytics.delivery_kpis",
@@ -210,6 +230,15 @@ def test_aws_and_local_ddl_column_parity() -> None:
         "ghn_analytics.route_kpis",
     }
     assert aws_tables == local_tables
+    for sql_file, expected_last in (
+        ("01_create_iceberg_tables.sql", "raw_uri string"),
+        ("06_create_local_lakehouse.sql", "raw_uri varchar"),
+    ):
+        text = (ROOT / "sql" / sql_file).read_text(encoding="utf-8")
+        for table in ("quarantine_records", "order_events", "orders"):
+            block = re.search(rf"\.{table}\s*\((.*?)\n\)", text, re.DOTALL)
+            assert block is not None
+            assert block.group(1).strip().splitlines()[-1].strip().lower() == expected_last
 
 
 def test_bronze_projector_builds_valid_sql_tuple() -> None:
@@ -331,7 +360,7 @@ def test_multi_shop_and_route_fields_propagate_end_to_end() -> None:
             event_id="evt-ms-1",
             source="ghn_webhook",
             ingest_time="2026-12-01T14:01:00Z",
-            raw_uri="s3://ghn-analytics-bronze/raw/evt-ms-1.json",
+            raw_uri="s3://warehouse/bronze_staging/raw/evt-ms-1.json",
             raw_sha256="deadbeef",
         )
         assert staged["shop_id"] == "SHOP-HCM-01"
@@ -449,4 +478,83 @@ def test_simulate_webhook_emits_multi_shop_and_route_fields() -> None:
         assert ev["ServiceTypeID"] == 1
         assert ev["ToProvinceID"] in simulate_webhook.PROVINCE_ID_BY_NAME.values()
         assert ev["PaymentTypeID"] in (1, 2)
+
+
+def test_maintenance_sql_and_local_pruning_cover_staging_and_gold() -> None:
+    maint_sql = (ROOT / "sql" / "04_maintenance.sql").read_text(encoding="utf-8")
+    assert "DELETE FROM bronze_staging.normalized_orders" in maint_sql
+    assert "INTERVAL '7' DAY" in maint_sql
+    assert "DELETE FROM bronze_staging.quarantine_records" in maint_sql
+    assert "INTERVAL '30' DAY" in maint_sql
+    for table in (
+        "bronze_staging.normalized_orders",
+        "bronze_staging.quarantine_records",
+        "ghn_analytics.orders",
+        "ghn_analytics.order_events",
+        "ghn_analytics.delivery_kpis",
+        "ghn_analytics.shop_daily_kpis",
+        "ghn_analytics.route_kpis",
+    ):
+        assert f"OPTIMIZE {table}" in maint_sql
+        assert f"VACUUM {table}" in maint_sql
+
+    analytics_src = (ROOT / "cdk" / "stacks" / "analytics_stack.py").read_text(encoding="utf-8")
+    assert "PruneBronzeStaging" in analytics_src
+    assert "PruneQuarantineRecords" in analytics_src
+    assert "ghn_analytics.shop_daily_kpis" in analytics_src
+    assert "ghn_analytics.route_kpis" in analytics_src
+
+    executed: list[str] = []
+    with patch.object(run_lakehouse_local, "execute_sql", side_effect=lambda s: (executed.append(s), [])[1]):
+        run_lakehouse_local.prune_staging(7)
+        run_lakehouse_local.prune_quarantine(30)
+    assert len(executed) == 2
+    assert "DELETE FROM iceberg.bronze_staging.normalized_orders" in executed[0]
+    assert "INTERVAL '7' DAY" in executed[0]
+    assert "DELETE FROM iceberg.bronze_staging.quarantine_records" in executed[1]
+    assert "INTERVAL '30' DAY" in executed[1]
+    with pytest.raises(ValueError):
+        run_lakehouse_local.prune_staging(0)
+    with pytest.raises(ValueError):
+        run_lakehouse_local.prune_quarantine(0)
+
+
+def test_replay_dlq_quarantine_archives_poison_pill_to_s3() -> None:
+    import json
+    from datetime import UTC, datetime
+    from unittest.mock import MagicMock
+
+    import replay_dlq
+
+    fake_s3 = MagicMock()
+    fixed_now = datetime(2026, 12, 10, 9, 0, 0, tzinfo=UTC)
+    key = replay_dlq.quarantine_dlq_message(
+        fake_s3,
+        bucket="ghn-analytics-dev-raw",
+        dlq_url="https://sqs.ap-southeast-1.amazonaws.com/111111111111/ProcessingDLQ",
+        message_id="msg-poison-01",
+        raw_body="{not valid json",
+        reason="malformed_json_quarantined",
+        now=fixed_now,
+    )
+    assert key == "raw/quarantine/2026-12-10/msg-poison-01.json"
+    fake_s3.put_object.assert_called_once()
+    kwargs = fake_s3.put_object.call_args.kwargs
+    assert kwargs["Bucket"] == "ghn-analytics-dev-raw"
+    assert kwargs["Key"] == key
+    body = json.loads(kwargs["Body"].decode("utf-8"))
+    assert body["message_id"] == "msg-poison-01"
+    assert body["reason"] == "malformed_json_quarantined"
+    assert body["raw_body"] == "{not valid json"
+
+
+def test_ghn_order_cli_supports_create_update_cancel_dry_run() -> None:
+    import ghn_order_cli
+
+    payload = ghn_order_cli.build_payload(1, "DEMO-UNIT-01")
+    assert payload["client_order_code"] == "DEMO-UNIT-01"
+    assert payload["service_type_id"] == 2
+    assert ghn_order_cli.main(["create", "--dry-run"]) == 0
+    assert ghn_order_cli.main(["update", "--order-code", "DEMO1", "--note", "hi", "--dry-run"]) == 0
+    assert ghn_order_cli.main(["cancel", "--order-codes", "DEMO1", "--reason", "done", "--dry-run"]) == 0
 

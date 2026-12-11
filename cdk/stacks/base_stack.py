@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from aws_cdk import CfnOutput, Duration, RemovalPolicy, Stack
+from aws_cdk import Aws, CfnOutput, Duration, RemovalPolicy, Stack
 from aws_cdk import aws_dynamodb as ddb
 from aws_cdk import aws_ec2 as ec2
 from aws_cdk import aws_kms as kms
@@ -62,7 +62,7 @@ class BaseStack(Stack):
             "RawBucket",
             encryption=s3.BucketEncryption.KMS,
             encryption_key=self.raw_data_key,
-            bucket_name=f"{self.stack_name}-raw",
+            bucket_name=f"{self.stack_name}-raw-{Aws.ACCOUNT_ID}",
             block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
             enforce_ssl=True,
             versioned=True,
@@ -71,6 +71,7 @@ class BaseStack(Stack):
                 # hot for 30 days, archive to Glacier, and expire after one year.
                 s3.LifecycleRule(
                     id="raw-expiry",
+                    prefix="raw/",
                     enabled=True,
                     transitions=[
                         s3.Transition(
@@ -91,7 +92,7 @@ class BaseStack(Stack):
             "CuratedBucket",
             encryption=s3.BucketEncryption.KMS,
             encryption_key=self.curated_data_key,
-            bucket_name=f"{self.stack_name}-curated",
+            bucket_name=f"{self.stack_name}-curated-{Aws.ACCOUNT_ID}",
             block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
             enforce_ssl=True,
             versioned=True,
@@ -110,7 +111,6 @@ class BaseStack(Stack):
             ],
             removal_policy=RemovalPolicy.RETAIN,
         )
-
         # --- S3: Athena query results + ad-hoc scratch --------------------
         self.athena_results_bucket = s3.Bucket(
             self,
@@ -164,6 +164,7 @@ class BaseStack(Stack):
 
         CfnOutput(self, "RawBucketName", value=self.raw_bucket.bucket_name)
         CfnOutput(self, "CuratedBucketName", value=self.curated_bucket.bucket_name)
+        CfnOutput(self, "DataBucketName", value=self.curated_bucket.bucket_name)
         CfnOutput(self, "AthenaResultsBucketName", value=self.athena_results_bucket.bucket_name)
         CfnOutput(self, "OrdersTableName", value=self.orders_table.table_name)
         CfnOutput(self, "OrderWatchlistTableName", value=self.watchlist_table.table_name)

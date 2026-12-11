@@ -187,7 +187,7 @@ def transform_order(order: dict[str, Any]) -> dict[str, Any]:
     delivered_at = _parse_ts(order.get("delivered_at"))
     updated_at = _parse_ts(order.get("updated_at")) or delivered_at or created_at
     lead_time_hours: float | None = None
-    if delivered_at is not None:
+    if delivered_at is not None and delivered_at >= created_at:
         lead_time_hours = round((delivered_at - created_at).total_seconds() / 3600, 2)
 
     raw_status = str(order["status"])

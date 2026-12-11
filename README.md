@@ -71,9 +71,10 @@ Môi trường local dùng **LocalStack** (`:4566`), **MinIO** (`:9000` / consol
 cp .env.example .env
 docker compose up -d
 
-# Khởi tạo bucket/bảng/queue trên LocalStack + MinIO và bảng Iceberg trên Trino
+# Khởi tạo bucket/bảng/queue trên LocalStack + MinIO, bảng Iceberg và danh mục Star Schema trên Trino
 python3 scripts/init_local_env.py
 python3 scripts/init_lakehouse_local.py
+python3 scripts/sync_dimensions.py --target local
 python3 scripts/validate_local_env.py
 
 # Chạy smoke test tự động (Webhook giả -> SQS FIFO -> Processor -> DynamoDB + MinIO Bronze)
@@ -117,7 +118,8 @@ Chi tiết nối với tài khoản GHN Staging thật xem tại [docs/local-web
 | Nhóm | Script | Chức năng |
 |---|---|---|
 | **Khởi tạo** | `init_local_env.py` | Tạo S3, DynamoDB, SQS trên LocalStack và bucket trên MinIO. |
-| | `init_lakehouse_local.py` | Chạy `sql/06_create_local_lakehouse.sql` tạo bảng Iceberg local qua Trino. |
+| | `init_lakehouse_local.py` | Chạy `sql/06_create_local_lakehouse.sql` tạo & migrate bảng Iceberg local qua Trino. |
+| | `sync_dimensions.py` | Đồng bộ idempotent 3 bảng Star Schema (`dim_shops`, `dim_provinces`, `dim_services`) trên Local Trino hoặc AWS Athena. |
 | **Triển khai** | `build_lambdas.py` | Đóng gói thư viện và mã nguồn cho Ingestor & Processor Lambda. |
 | | `deploy_processor_local.py` | Triển khai Processor Lambda vào LocalStack gắn với SQS FIFO. |
 | **Chạy dịch vụ** | `serve_webhook_local.py` | Chạy HTTP server nhận callback GHN tại `127.0.0.1:8000/webhook/ghn`. |
@@ -126,9 +128,10 @@ Chi tiết nối với tài khoản GHN Staging thật xem tại [docs/local-web
 | | `run_lakehouse_local.py` | Chạy `MERGE INTO` cập nhật bảng Silver (`order_events`, `orders`) và Gold (`delivery_kpis`). |
 | **Giả lập & Demo** | `demo_webhook.py` | Bắn nhanh 1 sự kiện webhook giả vào LocalStack (không cần internet/token). |
 | | `demo_state_machine.py` | Minh họa trực quan Two-Level State Machine (giao lại lần 2, chống ghi đè). |
-| | `demo_lakehouse_dataset.py` | Nạp bộ đơn mẫu đa trạng thái vào Bronze → Silver → Gold để demo đầy đủ KPI. |
-| | `simulate_webhook.py` | Bộ sinh 10.000 đơn mẫu kèm kịch bản lệch đồng hồ và sai thứ tự. |
-| | `create_demo_order.py` / `update_demo_order.py` / `cancel_demo_order.py` | Tạo, sửa, hủy đơn thật trên GHN Staging API. |
+| | `demo_lakehouse_dataset.py` | Nạp bộ đơn mẫu đa trạng thái vào Bronze → Silver → Gold để demo nhanh. |
+| | `generate_realistic_dataset.py` | Sinh bộ dữ liệu lịch sử 60 ngày (~13.600 đơn / ~30.000 events) đa shop, đa tuyến có mùa vụ & SLA. |
+| | `simulate_webhook.py` | Bộ sinh đơn & bắn webhook đa shop (`--multi-shop`) kèm kịch bản lệch đồng hồ và sai thứ tự. |
+| | `ghn_order_cli.py` | CLI hợp nhất (`create \| update \| cancel`) tạo, sửa, hủy đơn thật trên GHN Staging API. |
 | **Kiểm tra** | `validate_local_env.py` | Kiểm tra sức khỏe toàn bộ container và tài nguyên local. |
 | | `validate_lakehouse.py` | Kiểm tra tính đúng đắn dữ liệu từ Staging → Silver → Gold cho 1 mã đơn. |
 | | `validate_contract_fixtures.py` | Kiểm tra cấu trúc JSON mẫu trong `fixtures/ghn/`. |
@@ -136,26 +139,61 @@ Chi tiết nối với tài khoản GHN Staging thật xem tại [docs/local-web
 | | `verify_webhook_replay.py` | Kiểm thử E2E bắn lặp webhook qua tunnel và xác minh toàn bộ Lakehouse. |
 | | `run_chaos_suite.py` | Chạy bộ 6 kịch bản Chaos Test (`TC-01` → `TC-06`) kiểm chứng bất biến toàn luồng. |
 | | `reconcile_pipeline.py` | Đối soát số lượng, trạng thái và MD5 checksum xuyên suốt 3 lớp Source → DynamoDB → Iceberg. |
-| | `verify_bi_kpis.py` | Kiểm chứng 4 KPI BI trên `delivery_kpis`/`orders_masked`, quét rò rỉ PII và xuất CSV/HTML. |
+| | `verify_bi_kpis.py` | Kiểm chứng 7 KPI BI (gồm Shop Leaderboard, Route Heatmap, SLA %) trên 3 bảng Gold/`orders_masked`, quét 0 PII và xuất CSV/HTML. |
 | | `inspect_local_data.py` | Xem trực tiếp dữ liệu đang lưu trong S3 Raw, DynamoDB và SQS LocalStack. |
 | | `test_api.py` | Thăm dò chỉ đọc (read-only) các endpoint GHN bằng token trong `.env`. |
 | **Bảo mật PII** | `scan_pii.py` | Quét tĩnh chống rò rỉ PII trong Gold SQL, BI SQL, fixtures và log Lambda. |
 | | `redact_order.py` | Thực thi quyền được xóa (Right-to-be-Forgotten) trên DynamoDB & Iceberg (`--apply`). |
 | **Vận hành AWS** | `validate_env.py` | Kiểm tra biến môi trường trước khi deploy AWS CDK. |
-| | `replay_dlq.py` | Đẩy lại bản ghi lỗi từ DLQ về SQS FIFO (hỗ trợ `--dry-run`). |
+| | `replay_dlq.py` | Đẩy lại bản ghi lỗi từ DLQ về SQS FIFO (`--dry-run`) hoặc cách ly poison-pill sang S3 (`--quarantine`). |
 | | `backfill.py` | Nạp bù dữ liệu lịch sử cho danh sách mã đơn chỉ định. |
 
 ---
 
 ## 5. Triển khai lên AWS (CDK)
 
-```bash
-aws configure
-python3 scripts/validate_env.py
-python3 scripts/build_lambdas.py
-cdk synth --app "python cdk/app.py" --quiet
-cdk deploy --all --app "python cdk/app.py"
+```powershell
+aws sts get-caller-identity
+$env:AWS_DEFAULT_ACCOUNT = aws sts get-caller-identity --query Account --output text
+$env:AWS_DEFAULT_REGION = "ap-southeast-1"
+aws lambda get-account-settings --region ap-southeast-1 --query "AccountLimit"
+python scripts/validate_env.py
+python scripts/build_lambdas.py --arch arm64
+Set-Location cdk
+cdk.cmd synth --all --quiet -c "alert_email=<email>"
+cdk.cmd diff -c "alert_email=<email>"
+cdk.cmd deploy --all -c "alert_email=<email>"
+Set-Location ..
 ```
+
+Thay `<email>` bằng địa chỉ nhận cảnh báo và xác nhận subscription SNS sau khi deploy.
+Cả hai nhóm lịch mặc định đều tắt. Nạp GHN API secret dạng JSON `{"token":"..."}`
+qua Secrets Manager theo output `GhnApiSecretArn`. Cấu hình bên gửi theo
+`WebhookSecretArn` và chế độ xác thực webhook. Dùng dữ liệu giả cho lần chạy thử.
+
+CDK dùng chung S3 data bucket cho `raw/`, `bronze/`, `silver/` và `gold/`.
+Kết quả truy vấn Athena có bucket riêng. Dùng output `DataBucketName` để khởi tạo
+bảng Iceberg và view, rồi nạp danh mục trước khi bật lịch phân tích:
+
+```bash
+python scripts/init_lakehouse_local.py --env aws --bucket <DataBucketName>
+python scripts/sync_dimensions.py --target athena
+```
+
+Sau khi chạy thử thủ công thành công, bật nhóm lịch cần dùng từ thư mục `cdk/`
+bằng context `ingestion_schedules=true` và/hoặc `lakehouse_schedules=true`.
+Giữ các context đã chọn, gồm `alert_email`, trong những lần deploy tiếp theo.
+
+Chọn `APP_ENV=local` hoặc `APP_ENV=aws` trong `.env` để chạy các lệnh
+khởi tạo và làm mới lakehouse. Tham số `--env` ghi đè giá trị trong `.env`.
+Lệnh `python scripts/run_lakehouse_local.py --env aws --date YYYY-MM-DD --gold`
+làm mới Silver/Gold từ dữ liệu staging đã có. Để chạy từ Raw trên AWS,
+khởi chạy Step Functions từ output `CurationStateMachineArn`.
+
+Khi nâng cấp môi trường AWS đã có bảng, kiểm tra vị trí bảng trước khi bật lịch.
+Bucket Curated cũ có chính sách giữ lại. Dữ liệu Iceberg đang dùng vị trí cũ
+cần được di chuyển bằng quy trình riêng. Lệnh khởi tạo báo lỗi khi bảng đã tồn
+tại và trỏ sai đường dẫn.
 
 Nạp token GHN vào AWS Secrets Manager trước lần chạy đầu tiên (không bao giờ lưu token thật trong Git):
 

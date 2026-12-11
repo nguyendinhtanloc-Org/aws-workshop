@@ -1,7 +1,18 @@
 """Map GHN API responses onto the internal order record shape."""
 from __future__ import annotations
 
+import re
 from typing import Any
+
+ORDER_CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def validate_order_code(value: Any) -> str:
+    """Validate order_code to prevent S3 path traversal, log injection, and SQS FIFO errors."""
+    code = str(value).strip() if value is not None else ""
+    if not code or ".." in code or not ORDER_CODE_RE.fullmatch(code):
+        raise ValueError(f"invalid order_code format: {value!r}")
+    return code
 
 FIELD_MAP = {
     "created_date": "created_at",
@@ -51,4 +62,5 @@ def normalise_order(detail: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(
             f"GHN order detail for {record.get('order_code')!r} missing {', '.join(missing)}"
         )
+    record["order_code"] = validate_order_code(record["order_code"])
     return record

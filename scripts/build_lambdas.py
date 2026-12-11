@@ -96,7 +96,7 @@ def _verify_wheel_tags(out: Path, arch: str = "arm64") -> None:
     """Fail early if a wrong-platform wheel snuck into the package."""
     forbidden_arch = "x86_64" if arch == "arm64" else "aarch64"
     bad = []
-    for wheel in out.glob("*/*.dist-info/WHEEL"):
+    for wheel in out.rglob("*.dist-info/WHEEL"):
         for line in wheel.read_text(encoding="utf-8").splitlines():
             if not line.startswith("Tag:"):
                 continue

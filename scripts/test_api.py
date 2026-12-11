@@ -121,7 +121,7 @@ def main() -> int:
         if not codes and not getattr(client, "_rng", None) and os.environ.get("GHN_SHOP_ID"):
             print("\n[orders] GHN_ORDER_CODES is empty and the API has no list-orders "
                   "route - nothing to fetch. Create one first:")
-            print("    python3 scripts/create_demo_order.py")
+            print("    python3 scripts/ghn_order_cli.py create")
         else:
             try:
                 records = client.fetch_orders(order_codes=codes or None)
@@ -135,7 +135,7 @@ def main() -> int:
             print("\n=== create_order FAILED: GHN_SHOP_ID is required ===")
             failures += 1
         else:
-            from create_demo_order import build_payload  # same dir
+            from ghn_order_cli import build_payload  # same dir
             try:
                 data = client.create_order(build_payload(1))
                 print(f"\n=== create_order: order_code={data.get('order_code')} "

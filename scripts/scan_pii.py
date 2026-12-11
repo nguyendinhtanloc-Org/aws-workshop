@@ -30,14 +30,20 @@ def main() -> int:
     findings: list[str] = []
 
     masked = (ROOT / "sql/05_create_masked_views.sql").read_text(encoding="utf-8")
-    gold = (ROOT / "sql/07_refresh_gold_kpis.sql").read_text(encoding="utf-8")
+    gold_files = (
+        "sql/07_refresh_gold_kpis.sql",
+        "sql/09_refresh_shop_daily_kpis.sql",
+        "sql/10_refresh_route_kpis.sql",
+    )
     bi = (ROOT / "quicksight/kpi_queries.sql").read_text(encoding="utf-8")
     check("orders_masked" in masked, "masked view is missing", findings)
     check("to_address" not in masked, "masked view exposes to_address", findings)
     check("to_name_masked" in masked and "to_phone_masked" in masked, "masked aliases missing", findings)
     check("REDACTED" in masked, "masked view does not preserve REDACTED", findings)
-    for column in PII_COLUMNS:
-        check(column not in gold, f"gold SQL contains raw PII column {column}", findings)
+    for gold_rel in gold_files:
+        gold = (ROOT / gold_rel).read_text(encoding="utf-8")
+        for column in PII_COLUMNS:
+            check(column not in gold, f"{gold_rel} contains raw PII column {column}", findings)
     # Masked aliases are safe; only a bare source-column reference is a leak.
     for column in PII_COLUMNS:
         check(
@@ -58,7 +64,13 @@ def main() -> int:
 
     processor = (ROOT / "src/lambda/processor/handler.py").read_text(encoding="utf-8")
     ingestor = (ROOT / "src/lambda/ingestor/webhook_handler.py").read_text(encoding="utf-8")
+    replay_dlq = (ROOT / "scripts/replay_dlq.py").read_text(encoding="utf-8")
     check("raw=%s" not in processor, "processor logs a raw order payload", findings)
+    check(
+        "_sanitize_order_preview" in replay_dlq and "print(f\"            {json.dumps(order," not in replay_dlq,
+        "replay_dlq dry-run prints unmasked order payload",
+        findings,
+    )
     log_lines = "\n".join(line for line in ingestor.splitlines() if "logger." in line)
     check(
         not re.search(r"logger\.[^(]+\([^\n]*(?:to_name|to_phone|to_address|payload=|raw=|raw_order_payload)", log_lines),

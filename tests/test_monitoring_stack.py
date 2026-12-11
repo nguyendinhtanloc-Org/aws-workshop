@@ -22,6 +22,8 @@ def test_monitoring_stack_defines_dashboard_six_alarms_and_budget() -> None:
         "ProcessorErrors",
         "WebhookApi5xx",
         "WebhookQueueOldestMessage",
+        "CurationStateMachineFailed",
+        "MaintenanceStateMachineFailed",
     ):
         assert f'"{alarm_name}"' in source, f"Missing required alarm {alarm_name}"
 
@@ -30,6 +32,14 @@ def test_monitoring_stack_defines_dashboard_six_alarms_and_budget() -> None:
     assert "amount=65" in source
     assert 'unit="USD"' in source
     assert "threshold=80" in source
+
+    base_source = (ROOT / "cdk" / "stacks" / "base_stack.py").read_text(encoding="utf-8")
+    assert "{self.stack_name}-raw-{Aws.ACCOUNT_ID}" in base_source
+    assert "{self.stack_name}-curated-{Aws.ACCOUNT_ID}" in base_source
+
+    ingestion_source = (ROOT / "cdk" / "stacks" / "ingestion_stack.py").read_text(encoding="utf-8")
+    assert '"WebhookSecretArn"' in ingestion_source
+    assert '"WebhookDLQUrl"' in ingestion_source
 
 
 def test_monitoring_stack_synthesizes_cloudformation_resources() -> None:
@@ -53,6 +63,7 @@ def test_monitoring_stack_synthesizes_cloudformation_resources() -> None:
         if str(ROOT / "cdk") not in sys.path:
             sys.path.insert(0, str(ROOT / "cdk"))
 
+        from stacks.analytics_stack import AnalyticsStack
         from stacks.base_stack import BaseStack
         from stacks.ingestion_stack import IngestionStack
         from stacks.monitoring_stack import MonitoringStack
@@ -65,12 +76,14 @@ def test_monitoring_stack_synthesizes_cloudformation_resources() -> None:
         processing = ProcessingStack(
             app, "test-processing", base=base, webhook_queue=ingestion.webhook_queue, env=env
         )
+        analytics = AnalyticsStack(app, "test-analytics", base=base, env=env)
         monitoring = MonitoringStack(
             app,
             "test-monitoring",
             base=base,
             ingestion=ingestion,
             processing=processing,
+            analytics=analytics,
             env=env,
         )
 
@@ -80,7 +93,7 @@ def test_monitoring_stack_synthesizes_cloudformation_resources() -> None:
             "AWS::CloudWatch::Dashboard",
             {"DashboardName": "GHN-Pipeline-Ops"},
         )
-        template.resource_count_is("AWS::CloudWatch::Alarm", 6)
+        template.resource_count_is("AWS::CloudWatch::Alarm", 12)
         template.resource_count_is("AWS::SNS::Topic", 1)
         template.resource_count_is("AWS::SNS::Subscription", 1)
         template.resource_count_is("AWS::Budgets::Budget", 1)

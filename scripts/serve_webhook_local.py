@@ -10,6 +10,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import sys
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -73,8 +74,16 @@ class WebhookServer(ThreadingHTTPServer):
     daemon_threads = True
 
 
+def _safe_log_token(value: object) -> str:
+    """Strip ASCII control characters (CRLF) to prevent log injection."""
+    cleaned = re.sub(r"[\x00-\x1f\x7f]+", "_", str(value)).strip()
+    return cleaned[:64] if cleaned else "?"
+
+
 class Receiver(BaseHTTPRequestHandler):
     """Only the GHN webhook route is exposed through the tunnel."""
+
+    timeout = 15
 
     def _reply(self, status: int, body: str) -> None:
         data = body.encode("utf-8")
@@ -116,13 +125,15 @@ class Receiver(BaseHTTPRequestHandler):
             "isBase64Encoded": True,
         }
         response = webhook_handler.lambda_handler(event, None)
-        try:
-            payload = json.loads(raw)
-            data = payload.get("data", payload) if isinstance(payload, dict) else {}
-            code = data.get("OrderCode") or data.get("order_code") or "?"
-            kind = data.get("Type") or data.get("event_type") or "?"
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            code, kind = "?", "?"
+        code, kind = "?", "?"
+        if int(response.get("statusCode", 500)) < 400:
+            try:
+                payload = json.loads(raw)
+                data = payload.get("data", payload) if isinstance(payload, dict) else {}
+                code = _safe_log_token(data.get("OrderCode") or data.get("order_code") or "?")
+                kind = _safe_log_token(data.get("Type") or data.get("event_type") or "?")
+            except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+                code, kind = "?", "?"
         logging.info("time=%s order_code=%s type=%s result=%s", datetime.now(UTC).isoformat(), code, kind, response["statusCode"])
         self._reply(response["statusCode"], response["body"])
 
