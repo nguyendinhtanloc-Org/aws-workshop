@@ -50,7 +50,7 @@ def _load_athena_sql(filename: str) -> str:
             f"FROM iceberg.bronze_staging.normalized_orders WHERE created_date >= {window}",
             1,
         )
-    return render_sql(raw, "athena")
+    return str(render_sql(raw, "athena"))
 
 
 class AnalyticsStack(Stack):
