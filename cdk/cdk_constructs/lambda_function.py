@@ -49,6 +49,11 @@ class PipelineLambdaFunction(lambda_.Function):
                 f"(looked at {asset_path}). Run "
                 f"`python3 scripts/build_lambdas.py` before cdk deploy."
             )
+        reserve_concurrency = (
+            str(scope.node.try_get_context("reserve_lambda_concurrency") or "false").lower()
+            in ("1", "true", "yes")
+        )
+        effective_concurrency = reserved_concurrent_executions if reserve_concurrency else None
         super().__init__(
             scope,
             construct_id,
@@ -65,7 +70,7 @@ class PipelineLambdaFunction(lambda_.Function):
             ),
             timeout=timeout,
             memory_size=memory_size,
-            reserved_concurrent_executions=reserved_concurrent_executions,
+            reserved_concurrent_executions=effective_concurrency,
             tracing=lambda_.Tracing.ACTIVE,
             log_group=logs.LogGroup(scope, f"{construct_id}Logs", retention=log_retention),
             retry_attempts=2,
