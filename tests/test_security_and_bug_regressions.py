@@ -435,9 +435,9 @@ def test_silver_merge_sql_preserves_raw_uri_lineage() -> None:
         run_lakehouse_local.silver_orders("2026-12-01")
 
     assert "min(raw_uri) AS raw_uri" in executed[0]
-    assert "s.raw_uri" in executed[0]
-    assert "raw_uri = COALESCE(s.raw_uri, t.raw_uri)" in executed[1]
-    assert "s.raw_uri)" in executed[1]
+    assert "source.raw_uri" in executed[0]
+    assert "raw_uri = COALESCE(source.raw_uri, target.raw_uri)" in executed[1]
+    assert re.search(r"source\.raw_uri\s*\)", executed[1])
 
 
 def test_bronze_quarantine_gate_catches_type_range_and_status_errors() -> None:

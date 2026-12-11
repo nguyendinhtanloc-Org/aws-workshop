@@ -38,7 +38,7 @@ def test_analytics_stack_synthesizes_athena_and_step_functions() -> None:
         pytest.skip("Node.js is required for AWS CDK jsii synthesis")
 
     from aws_cdk import App, Environment
-    from aws_cdk.assertions import Template
+    from aws_cdk.assertions import Match, Template
 
     if str(ROOT / "cdk") not in sys.path:
         sys.path.insert(0, str(ROOT / "cdk"))
@@ -60,6 +60,14 @@ def test_analytics_stack_synthesizes_athena_and_step_functions() -> None:
         analytics = AnalyticsStack(app, "test-analytics", base=base, env=env)
 
         template = Template.from_stack(analytics)
+        base_template = Template.from_stack(base)
+        base_template.resource_count_is("AWS::S3::Bucket", 3)
+        base_template.has_resource_properties(
+            "AWS::S3::Bucket",
+            {"LifecycleConfiguration": {"Rules": Match.array_with([
+                Match.object_like({"Id": "raw-expiry", "Prefix": "raw/", "ExpirationInDays": 365}),
+            ])}},
+        )
 
         template.resource_count_is("AWS::Glue::Database", 2)
         template.has_resource_properties(
@@ -76,10 +84,21 @@ def test_analytics_stack_synthesizes_athena_and_step_functions() -> None:
             {"Handler": "bronze_projector.lambda_handler"},
         )
         template.resource_count_is("AWS::StepFunctions::StateMachine", 2)
+        # The Athena L2 used to grant object access to every bucket and Glue deletes.
+        for policy in template.find_resources("AWS::IAM::Policy").values():
+            for statement in policy["Properties"]["PolicyDocument"]["Statement"]:
+                if statement["Effect"] != "Allow":
+                    continue
+                actions = statement["Action"]
+                if isinstance(actions, str):
+                    actions = [actions]
+                assert not {"glue:DeleteDatabase", "glue:DeleteTable", "s3:CreateBucket"}.intersection(actions)
+                if any(action.startswith("s3:") for action in actions):
+                    assert statement["Resource"] != "*"
         template.resource_count_is("AWS::Events::Rule", 2)
         template.has_resource_properties(
             "AWS::Events::Rule",
-            {"ScheduleExpression": "cron(0 19 * * ? *)"},
+            {"ScheduleExpression": "cron(0 19 * * ? *)", "State": "DISABLED"},
         )
         template.has_resource_properties(
             "AWS::Events::Rule",

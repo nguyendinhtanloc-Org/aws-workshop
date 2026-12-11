@@ -37,6 +37,7 @@ USING (
             COALESCE(sum(cod_amount), DECIMAL '0.00') AS total_cod_amount,
             COALESCE(sum(shipping_fee), DECIMAL '0.00') AS total_shipping_fee
         FROM iceberg.ghn_analytics.orders
+        /* created_date_filter */
         GROUP BY created_date
     )
     SELECT

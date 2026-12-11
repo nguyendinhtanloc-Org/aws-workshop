@@ -10,6 +10,7 @@ from functools import lru_cache
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
+from shared.lakehouse import storage_client
 from shared.trino_client import execute_sql
 
 BRONZE_SCHEMA = "bronze_staging"
@@ -17,17 +18,7 @@ BRONZE_SCHEMA = "bronze_staging"
 
 @lru_cache(maxsize=1)
 def minio_client() -> Any:
-    import boto3
-    from botocore.config import Config
-
-    return boto3.client(
-        "s3",
-        endpoint_url=os.environ["MINIO_ENDPOINT"],
-        aws_access_key_id=os.environ["MINIO_ACCESS_KEY"],
-        aws_secret_access_key=os.environ["MINIO_SECRET_KEY"],
-        config=Config(s3={"addressing_style": "path"}),
-        region_name="us-east-1",
-    )
+    return storage_client(local_endpoint=os.environ["MINIO_ENDPOINT"])
 
 
 def sql_string(value: Any) -> str:

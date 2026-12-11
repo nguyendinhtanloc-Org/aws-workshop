@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.append(str(ROOT / "src"))
 
+from shared.lakehouse import storage_client  # noqa: E402
 from shared.trino_client import execute_sql  # noqa: E402
 
 
@@ -279,9 +280,6 @@ def project_record(
 
 
 def main() -> int:
-    import boto3
-    from botocore.config import Config
-
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--date",
@@ -290,17 +288,8 @@ def main() -> int:
     args = parser.parse_args()
 
     endpoint = os.environ.get("MINIO_ENDPOINT", "http://localhost:9000")
-    access = os.environ.get("MINIO_ACCESS_KEY", "admin")
-    secret = os.environ.get("MINIO_SECRET_KEY", "password123")
     default_bucket = os.environ.get("MINIO_BRONZE_BUCKET", "warehouse")
-    s3 = boto3.client(
-        "s3",
-        endpoint_url=endpoint,
-        aws_access_key_id=access,
-        aws_secret_access_key=secret,
-        region_name="us-east-1",
-        config=Config(s3={"addressing_style": "path"}),
-    )
+    s3 = storage_client(local_endpoint=endpoint)
 
     if args.date:
         bronze_filter = (

@@ -48,6 +48,7 @@ USING (
                     'exception', 'lost', 'damage', 'scrap'
                 )) AS is_terminal
             FROM iceberg.bronze_staging.normalized_orders n
+            /* created_date_filter */
         ) enriched
     )
     WHERE rn = 1

@@ -12,7 +12,6 @@ import contextlib
 import importlib.util
 import os
 import sys
-import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -26,6 +25,7 @@ with contextlib.suppress(ImportError):
 
     load_dotenv(ROOT / ".env")
 
+from shared.lakehouse import athena_client, render_sql, run_athena  # noqa: E402
 from shared.trino_client import execute_sql  # noqa: E402
 
 # Curated multi-category merchant catalog (8 realistic e-commerce shops + default fallback).
@@ -327,26 +327,11 @@ WHEN NOT MATCHED THEN
 
 
 def _make_athena_executor(workgroup: str) -> Callable[[str], list[list[Any]]]:
-    import boto3
-
-    athena = boto3.client("athena")
+    client = athena_client()
 
     def _run(sql: str) -> list[list[Any]]:
-        resp = athena.start_query_execution(
-            QueryString=sql,
-            QueryExecutionContext={"Database": "ghn_analytics"},
-            WorkGroup=workgroup,
-        )
-        qid = str(resp["QueryExecutionId"])
-        while True:
-            status = athena.get_query_execution(QueryExecutionId=qid)["QueryExecution"]["Status"]
-            state = str(status["State"])
-            if state == "SUCCEEDED":
-                return []
-            if state in ("FAILED", "CANCELLED"):
-                reason = status.get("StateChangeReason", "unknown Athena failure")
-                raise RuntimeError(f"Athena query {qid} {state}: {reason}")
-            time.sleep(1.0)
+        run_athena(render_sql(sql, "athena"), client=client, workgroup=workgroup, database="ghn_analytics")
+        return []
 
     return _run
 

@@ -63,6 +63,7 @@ def test_monitoring_stack_synthesizes_cloudformation_resources() -> None:
         if str(ROOT / "cdk") not in sys.path:
             sys.path.insert(0, str(ROOT / "cdk"))
 
+        from stacks.analytics_stack import AnalyticsStack
         from stacks.base_stack import BaseStack
         from stacks.ingestion_stack import IngestionStack
         from stacks.monitoring_stack import MonitoringStack
@@ -75,12 +76,14 @@ def test_monitoring_stack_synthesizes_cloudformation_resources() -> None:
         processing = ProcessingStack(
             app, "test-processing", base=base, webhook_queue=ingestion.webhook_queue, env=env
         )
+        analytics = AnalyticsStack(app, "test-analytics", base=base, env=env)
         monitoring = MonitoringStack(
             app,
             "test-monitoring",
             base=base,
             ingestion=ingestion,
             processing=processing,
+            analytics=analytics,
             env=env,
         )
 
@@ -90,7 +93,7 @@ def test_monitoring_stack_synthesizes_cloudformation_resources() -> None:
             "AWS::CloudWatch::Dashboard",
             {"DashboardName": "GHN-Pipeline-Ops"},
         )
-        template.resource_count_is("AWS::CloudWatch::Alarm", 6)
+        template.resource_count_is("AWS::CloudWatch::Alarm", 12)
         template.resource_count_is("AWS::SNS::Topic", 1)
         template.resource_count_is("AWS::SNS::Subscription", 1)
         template.resource_count_is("AWS::Budgets::Budget", 1)

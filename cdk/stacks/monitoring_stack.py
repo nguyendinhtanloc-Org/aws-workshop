@@ -215,22 +215,42 @@ class MonitoringStack(Stack):
             ).add_alarm_action(cw_actions.SnsAction(self.alert_topic))
 
         if analytics is not None:
-            for name, state_machine, description in (
+            for name, metric, description in (
                 (
                     "CurationStateMachineFailed",
-                    analytics.curation_state_machine,
+                    analytics.curation_state_machine.metric_failed(statistic="Sum"),
                     "Lakehouse Silver/Gold curation Step Function failed. Check Athena query logs.",
                 ),
                 (
+                    "CurationTimedOut",
+                    analytics.curation_state_machine.metric_timed_out(statistic="Sum"),
+                    "Lakehouse Silver/Gold curation Step Function timed out.",
+                ),
+                (
                     "MaintenanceStateMachineFailed",
-                    analytics.maintenance_state_machine,
+                    analytics.maintenance_state_machine.metric_failed(statistic="Sum"),
                     "Lakehouse daily maintenance Step Function failed. Check OPTIMIZE/VACUUM logs.",
+                ),
+                (
+                    "MaintenanceTimedOut",
+                    analytics.maintenance_state_machine.metric_timed_out(statistic="Sum"),
+                    "Lakehouse daily maintenance Step Function timed out.",
+                ),
+                (
+                    "BronzeProjectorErrors",
+                    analytics.bronze_projector.metric_errors(statistic="Sum"),
+                    "BronzeProjector Lambda threw errors while projecting S3 raw records to Athena.",
+                ),
+                (
+                    "BronzeProjectorThrottles",
+                    analytics.bronze_projector.metric_throttles(statistic="Sum"),
+                    "BronzeProjector Lambda was throttled.",
                 ),
             ):
                 cloudwatch.Alarm(
                     self,
                     name,
-                    metric=state_machine.metric_failed(statistic="Sum"),
+                    metric=metric,
                     threshold=0,
                     evaluation_periods=1,
                     comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,

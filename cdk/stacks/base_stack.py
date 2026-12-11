@@ -71,6 +71,7 @@ class BaseStack(Stack):
                 # hot for 30 days, archive to Glacier, and expire after one year.
                 s3.LifecycleRule(
                     id="raw-expiry",
+                    prefix="raw/",
                     enabled=True,
                     transitions=[
                         s3.Transition(
@@ -110,7 +111,6 @@ class BaseStack(Stack):
             ],
             removal_policy=RemovalPolicy.RETAIN,
         )
-
         # --- S3: Athena query results + ad-hoc scratch --------------------
         self.athena_results_bucket = s3.Bucket(
             self,
@@ -164,6 +164,7 @@ class BaseStack(Stack):
 
         CfnOutput(self, "RawBucketName", value=self.raw_bucket.bucket_name)
         CfnOutput(self, "CuratedBucketName", value=self.curated_bucket.bucket_name)
+        CfnOutput(self, "DataBucketName", value=self.curated_bucket.bucket_name)
         CfnOutput(self, "AthenaResultsBucketName", value=self.athena_results_bucket.bucket_name)
         CfnOutput(self, "OrdersTableName", value=self.orders_table.table_name)
         CfnOutput(self, "OrderWatchlistTableName", value=self.watchlist_table.table_name)

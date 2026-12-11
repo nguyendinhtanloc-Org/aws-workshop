@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS iceberg.bronze_staging.normalized_orders (
     raw_uri varchar,
     raw_sha256 varchar,
     ingest_time timestamp(6) with time zone
-) WITH (format = 'PARQUET', format_version = 2);
+) WITH (location = 's3://${LAKEHOUSE_BUCKET}/iceberg/bronze_staging/normalized_orders/', format = 'PARQUET', format_version = 2);
 
 CREATE TABLE IF NOT EXISTS iceberg.bronze_staging.quarantine_records (
     event_id varchar,
@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS iceberg.bronze_staging.quarantine_records (
     quarantined_at timestamp(6) with time zone,
     raw_sha256 varchar,
     raw_uri varchar
-) WITH (format = 'PARQUET', format_version = 2);
+) WITH (location = 's3://${LAKEHOUSE_BUCKET}/iceberg/bronze_staging/quarantine_records/', format = 'PARQUET', format_version = 2);
 
 CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.order_events (
     order_code varchar,
@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.order_events (
     phase_rank integer,
     ingested_at timestamp(6) with time zone,
     raw_uri varchar
-) WITH (format = 'PARQUET', format_version = 2);
+) WITH (location = 's3://${LAKEHOUSE_BUCKET}/iceberg/ghn_analytics/order_events/', format = 'PARQUET', format_version = 2);
 
 CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.orders (
     order_code varchar,
@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.orders (
     payment_type_id integer,
     ingested_at timestamp(6) with time zone,
     raw_uri varchar
-) WITH (format = 'PARQUET', format_version = 2);
+) WITH (location = 's3://${LAKEHOUSE_BUCKET}/iceberg/ghn_analytics/orders/', format = 'PARQUET', format_version = 2);
 
 CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.delivery_kpis (
     created_date date,
@@ -103,7 +103,7 @@ CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.delivery_kpis (
     total_cod_amount decimal(14, 2),
     total_shipping_fee decimal(14, 2),
     aggregated_at timestamp(6) with time zone
-) WITH (format = 'PARQUET', format_version = 2);
+) WITH (location = 's3://${LAKEHOUSE_BUCKET}/iceberg/ghn_analytics/delivery_kpis/', format = 'PARQUET', format_version = 2);
 
 CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.dim_shops (
     shop_id varchar,
@@ -113,14 +113,14 @@ CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.dim_shops (
     tier varchar,
     is_live_sandbox boolean,
     updated_at timestamp(6) with time zone
-) WITH (format = 'PARQUET', format_version = 2);
+) WITH (location = 's3://${LAKEHOUSE_BUCKET}/iceberg/ghn_analytics/dim_shops/', format = 'PARQUET', format_version = 2);
 
 CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.dim_provinces (
     province_id integer,
     province_name varchar,
     region varchar,
     updated_at timestamp(6) with time zone
-) WITH (format = 'PARQUET', format_version = 2);
+) WITH (location = 's3://${LAKEHOUSE_BUCKET}/iceberg/ghn_analytics/dim_provinces/', format = 'PARQUET', format_version = 2);
 
 CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.dim_services (
     service_type_id integer,
@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.dim_services (
     sla_intra_region_hours double,
     sla_inter_region_hours double,
     updated_at timestamp(6) with time zone
-) WITH (format = 'PARQUET', format_version = 2);
+) WITH (location = 's3://${LAKEHOUSE_BUCKET}/iceberg/ghn_analytics/dim_services/', format = 'PARQUET', format_version = 2);
 
 CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.shop_daily_kpis (
     created_date date,
@@ -152,7 +152,7 @@ CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.shop_daily_kpis (
     total_cod_amount decimal(14, 2),
     total_shipping_fee decimal(14, 2),
     aggregated_at timestamp(6) with time zone
-) WITH (format = 'PARQUET', format_version = 2);
+) WITH (location = 's3://${LAKEHOUSE_BUCKET}/iceberg/ghn_analytics/shop_daily_kpis/', format = 'PARQUET', format_version = 2);
 
 CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.route_kpis (
     created_date date,
@@ -177,4 +177,4 @@ CREATE TABLE IF NOT EXISTS iceberg.ghn_analytics.route_kpis (
     total_cod_amount decimal(14, 2),
     total_shipping_fee decimal(14, 2),
     aggregated_at timestamp(6) with time zone
-) WITH (format = 'PARQUET', format_version = 2);
+) WITH (location = 's3://${LAKEHOUSE_BUCKET}/iceberg/ghn_analytics/route_kpis/', format = 'PARQUET', format_version = 2);

@@ -7,9 +7,9 @@ import logging
 import os
 import re
 import time
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
-from typing import Any, cast
+from typing import Any
 
 from transformer import (
     PHASE_RANK,
@@ -18,6 +18,8 @@ from transformer import (
     _compute_delivery_attempt,
     _parse_ts,
 )
+
+from shared.lakehouse import athena_client, run_athena, storage_client
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -107,6 +109,12 @@ def _to_int(value: Any) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _timestamp_sql(value: str | None) -> str:
+    if value is None:
+        return "NULL"
+    return f"CAST(from_iso8601_timestamp({_sql_literal(value)}) AT TIME ZONE 'UTC' AS timestamp)"
 
 
 def _run_athena_query(
@@ -438,8 +446,8 @@ def build_quarantine_values_sql(
         _sql_literal(source),
         _sql_literal(rule_codes),
         _sql_literal(detail_msg),
-        f"from_iso8601_timestamp({_sql_literal(ingest_dt.isoformat())})",
-        "current_timestamp",
+        _timestamp_sql(ingest_dt.isoformat()),
+        "CAST(current_timestamp AT TIME ZONE 'UTC' AS timestamp)",
         _sql_literal(raw_sha),
         _sql_literal(raw_uri),
     ]
@@ -495,9 +503,9 @@ def build_staging_values_sql(
         _sql_literal(status),
         _sql_literal(order.get("event_type")),
         _sql_literal(source),
-        f"from_iso8601_timestamp({_sql_literal(created_iso)})" if created_iso else "NULL",
-        f"from_iso8601_timestamp({_sql_literal(updated_iso)})",
-        f"from_iso8601_timestamp({_sql_literal(delivered_iso)})" if delivered_iso else "NULL",
+        _timestamp_sql(created_iso),
+        _timestamp_sql(updated_iso),
+        _timestamp_sql(delivered_iso),
         f"DATE {_sql_literal(created_date)}" if created_date else "NULL",
         _sql_literal(attempt),
         _sql_literal(phase),
@@ -515,26 +523,30 @@ def build_staging_values_sql(
         _sql_literal(_to_int(order.get("payment_type_id"))),
         _sql_literal(raw_uri),
         _sql_literal(raw_sha),
-        f"from_iso8601_timestamp({_sql_literal(ingest_dt.isoformat())})",
+        _timestamp_sql(ingest_dt.isoformat()),
     ]
     return f"({', '.join(values)})"
 
 
 def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     """Project S3 Raw webhook/reconciliation envelopes into Athena bronze_staging."""
-    import boto3
-
-    raw_day = str((event or {}).get("date") or datetime.now(UTC).strftime("%Y-%m-%d"))
-    day = _validate_iso_day(raw_day)
+    requested_day = (event or {}).get("date")
+    if requested_day:
+        day = date.fromisoformat(_validate_iso_day(str(requested_day)))
+        first_day = day
+    else:
+        day = datetime.now(UTC).date()
+        first_day = day - timedelta(days=1)
     raw_bucket = os.environ["RAW_BUCKET_NAME"]
-    curated_bucket = os.environ["CURATED_BUCKET_NAME"]
+    curated_bucket = os.environ.get("CURATED_BUCKET_NAME") or os.environ.get("LAKEHOUSE_BUCKET") or raw_bucket
     workgroup = os.environ.get("ATHENA_WORKGROUP", "ghn-analytics")
 
-    s3 = cast(Any, boto3).client("s3")
-    athena = cast(Any, boto3).client("athena")
+    s3 = storage_client()
+    athena = athena_client()
     _ensure_staging_table(athena, curated_bucket, workgroup)
 
-    prefixes = (f"raw/webhook/{day}/", f"raw/reconciliation/{day}/")
+    webhook_days = [day] if first_day == day else [first_day, day]
+    prefixes = (*[f"raw/webhook/{d}/" for d in webhook_days], "raw/reconciliation/")
     tuples: list[str] = []
     quarantine_tuples: list[str] = []
     scanned_objects = 0
@@ -543,6 +555,8 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         paginator = s3.get_paginator("list_objects_v2")
         for page in paginator.paginate(Bucket=raw_bucket, Prefix=prefix):
             for obj in page.get("Contents", []):
+                if prefix == "raw/reconciliation/" and not first_day <= obj["LastModified"].date() <= day:
+                    continue
                 key = str(obj["Key"])
                 scanned_objects += 1
                 raw_bytes = s3.get_object(Bucket=raw_bucket, Key=key)["Body"].read()
@@ -602,7 +616,7 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             f"ON t.event_id = s.event_id "
             f"WHEN NOT MATCHED THEN INSERT ({col_list}) VALUES ({insert_list})"
         )
-        _run_athena_query(athena, merge_sql, workgroup, database="bronze_staging")
+        run_athena(merge_sql, client=athena, workgroup=workgroup, database="bronze_staging")
 
     q_col_list = ", ".join(QUARANTINE_COLUMNS)
     q_insert_list = ", ".join(f"s.{c}" for c in QUARANTINE_COLUMNS)
@@ -614,17 +628,17 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             f"ON t.event_id = s.event_id "
             f"WHEN NOT MATCHED THEN INSERT ({q_col_list}) VALUES ({q_insert_list})"
         )
-        _run_athena_query(athena, q_merge_sql, workgroup, database="bronze_staging")
+        run_athena(q_merge_sql, client=athena, workgroup=workgroup, database="bronze_staging")
 
     logger.info(
         "bronze projection complete date=%s objects=%s rows=%s quarantined=%s",
-        day,
+        day.isoformat(),
         scanned_objects,
         len(tuples),
         len(quarantine_tuples),
     )
     return {
-        "date": day,
+        "date": day.isoformat(),
         "scanned_objects": scanned_objects,
         "projected_rows": len(tuples),
         "quarantined_rows": len(quarantine_tuples),

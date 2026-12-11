@@ -152,13 +152,48 @@ Chi tiết nối với tài khoản GHN Staging thật xem tại [docs/local-web
 
 ## 5. Triển khai lên AWS (CDK)
 
-```bash
-aws configure
-python3 scripts/validate_env.py
-python3 scripts/build_lambdas.py
-cdk synth --app "python cdk/app.py" --quiet
-cdk deploy --all --app "python cdk/app.py"
+```powershell
+aws sts get-caller-identity
+$env:AWS_DEFAULT_ACCOUNT = aws sts get-caller-identity --query Account --output text
+$env:AWS_DEFAULT_REGION = "ap-southeast-1"
+aws lambda get-account-settings --region ap-southeast-1 --query "AccountLimit"
+python scripts/validate_env.py
+python scripts/build_lambdas.py --arch arm64
+Set-Location cdk
+cdk.cmd synth --all --quiet -c "alert_email=<email>"
+cdk.cmd diff -c "alert_email=<email>"
+cdk.cmd deploy --all -c "alert_email=<email>"
+Set-Location ..
 ```
+
+Thay `<email>` bằng địa chỉ nhận cảnh báo và xác nhận subscription SNS sau khi deploy.
+Cả hai nhóm lịch mặc định đều tắt. Nạp GHN API secret dạng JSON `{"token":"..."}`
+qua Secrets Manager theo output `GhnApiSecretArn`. Cấu hình bên gửi theo
+`WebhookSecretArn` và chế độ xác thực webhook. Dùng dữ liệu giả cho lần chạy thử.
+
+CDK dùng chung S3 data bucket cho `raw/`, `bronze/`, `silver/` và `gold/`.
+Kết quả truy vấn Athena có bucket riêng. Dùng output `DataBucketName` để khởi tạo
+bảng Iceberg và view, rồi nạp danh mục trước khi bật lịch phân tích:
+
+```bash
+python scripts/init_lakehouse_local.py --env aws --bucket <DataBucketName>
+python scripts/sync_dimensions.py --target athena
+```
+
+Sau khi chạy thử thủ công thành công, bật nhóm lịch cần dùng từ thư mục `cdk/`
+bằng context `ingestion_schedules=true` và/hoặc `lakehouse_schedules=true`.
+Giữ các context đã chọn, gồm `alert_email`, trong những lần deploy tiếp theo.
+
+Chọn `APP_ENV=local` hoặc `APP_ENV=aws` trong `.env` để chạy các lệnh
+khởi tạo và làm mới lakehouse. Tham số `--env` ghi đè giá trị trong `.env`.
+Lệnh `python scripts/run_lakehouse_local.py --env aws --date YYYY-MM-DD --gold`
+làm mới Silver/Gold từ dữ liệu staging đã có. Để chạy từ Raw trên AWS,
+khởi chạy Step Functions từ output `CurationStateMachineArn`.
+
+Khi nâng cấp môi trường AWS đã có bảng, kiểm tra vị trí bảng trước khi bật lịch.
+Bucket Curated cũ có chính sách giữ lại. Dữ liệu Iceberg đang dùng vị trí cũ
+cần được di chuyển bằng quy trình riêng. Lệnh khởi tạo báo lỗi khi bảng đã tồn
+tại và trỏ sai đường dẫn.
 
 Nạp token GHN vào AWS Secrets Manager trước lần chạy đầu tiên (không bao giờ lưu token thật trong Git):
 
