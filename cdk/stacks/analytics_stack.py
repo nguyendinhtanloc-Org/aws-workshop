@@ -7,10 +7,11 @@ Iceberg OCC commit conflicts.
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
-from aws_cdk import CfnOutput, Duration, Fn, Stack
+from aws_cdk import Aws, CfnOutput, Duration, Fn, Stack
 from aws_cdk import aws_athena as athena
 from aws_cdk import aws_events as events
 from aws_cdk import aws_events_targets as targets
@@ -23,17 +24,14 @@ from constructs import Construct
 
 from stacks.base_stack import BaseStack
 
-_SQL_DIR = Path(__file__).resolve().parents[2] / "sql"
+_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(_ROOT / "src"))
+
+from shared.lakehouse import render_sql  # noqa: E402
 
 
 def _load_athena_sql(filename: str) -> str:
-    """Read a SQL file and strip the local Trino `iceberg.` catalog prefix for Athena."""
-    raw = (_SQL_DIR / filename).read_text(encoding="utf-8")
-    lines = [line for line in raw.splitlines() if not line.strip().startswith("--")]
-    sql = "\n".join(lines).strip().rstrip(";")
-    return sql.replace("iceberg.ghn_analytics.", "ghn_analytics.").replace(
-        "iceberg.bronze_staging.", "bronze_staging."
-    )
+    return render_sql((_ROOT / "sql" / filename).read_text(encoding="utf-8"), "athena")
 
 
 class AnalyticsStack(Stack):
@@ -47,6 +45,8 @@ class AnalyticsStack(Stack):
         **props: Any,
     ) -> None:
         super().__init__(scope, construct_id, **props)
+
+        schedules_enabled = str(self.node.try_get_context("lakehouse_schedules") or "false").lower() == "true"
 
         # --- Glue catalog databases ------------------------------------------
         self.database = glue.CfnDatabase(
@@ -103,11 +103,15 @@ class AnalyticsStack(Stack):
             log_retention=base.log_retention,
             environment={
                 "RAW_BUCKET_NAME": base.raw_bucket.bucket_name,
-                "CURATED_BUCKET_NAME": base.curated_bucket.bucket_name,
-                "ATHENA_WORKGROUP": "ghn-analytics",
+                "ATHENA_WORKGROUP": self.workgroup.ref,
             },
         )
-        self._grant_athena_permissions(self.bronze_projector, base)
+        base.raw_bucket.grant_read(self.bronze_projector, "raw/*")
+        self._grant_athena_permissions(
+            self.bronze_projector, base,
+            write_paths=("bronze/normalized_orders",),
+            write_tables=("bronze_staging/normalized_orders",),
+        )
 
         project_staging = tasks.LambdaInvoke(
             self,
@@ -143,12 +147,27 @@ class AnalyticsStack(Stack):
             ),
             timeout=Duration.minutes(30),
         )
-        self._grant_athena_permissions(self.curation_state_machine, base)
+        base.raw_bucket.grant_read(self.curation_state_machine, "bronze/normalized_orders/*")
+        base.raw_bucket.grant_read(self.curation_state_machine, "silver/dimensions/*")
+        self._grant_athena_permissions(
+            self.curation_state_machine, base,
+            write_paths=("silver/order_events", "silver/orders", "gold"),
+            write_tables=tuple(
+                f"ghn_analytics/{name}" for name in (
+                    "order_events", "orders", "delivery_kpis", "shop_daily_kpis", "route_kpis",
+                )
+            ),
+            read_tables=(
+                "bronze_staging/normalized_orders", "ghn_analytics/dim_shops",
+                "ghn_analytics/dim_provinces", "ghn_analytics/dim_services",
+            ),
+        )
 
         # Hourly curation at :15, skipping 19:00 UTC (02:00 ICT) to avoid maintenance OCC conflicts.
         self.curation_schedule = events.Rule(
             self,
             "LakehouseCurationSchedule",
+            enabled=schedules_enabled,
             schedule=events.Schedule.cron(minute="15", hour="0-18,20-23"),
             description="Hourly Silver/Gold Iceberg MERGE outside the 02:00 ICT maintenance window",
         )
@@ -180,11 +199,17 @@ class AnalyticsStack(Stack):
             ),
             timeout=Duration.minutes(30),
         )
-        self._grant_athena_permissions(self.maintenance_state_machine, base)
+        self._grant_athena_permissions(
+            self.maintenance_state_machine, base,
+            write_paths=("silver/order_events", "silver/orders"),
+            write_tables=("ghn_analytics/order_events", "ghn_analytics/orders"),
+            vacuum=True,
+        )
 
         self.maintenance_schedule = events.Rule(
             self,
             "LakehouseMaintenanceSchedule",
+            enabled=schedules_enabled,
             schedule=events.Schedule.cron(minute="0", hour="19"),
             description="Daily Iceberg OPTIMIZE and VACUUM at 02:00 Asia/Ho_Chi_Minh (19:00 UTC)",
         )
@@ -192,8 +217,9 @@ class AnalyticsStack(Stack):
             targets.SfnStateMachine(self.maintenance_state_machine)
         )
 
-        CfnOutput(self, "GlueDatabaseName", value="ghn_analytics")
-        CfnOutput(self, "AthenaWorkgroup", value="ghn-analytics")
+        CfnOutput(self, "GlueDatabaseName", value=self.database.ref)
+        CfnOutput(self, "StagingDatabaseName", value=self.staging_database.ref)
+        CfnOutput(self, "AthenaWorkgroup", value=self.workgroup.ref)
         CfnOutput(
             self,
             "CurationStateMachineArn",
@@ -205,47 +231,63 @@ class AnalyticsStack(Stack):
             value=self.maintenance_state_machine.state_machine_arn,
         )
 
-    def _athena_step(self, step_id: str, query_string: str) -> tasks.AthenaStartQueryExecution:
-        """Create a synchronous Athena v3 query step inside Step Functions."""
-        return tasks.AthenaStartQueryExecution(
+    def _athena_step(self, step_id: str, query_string: str) -> sfn.CustomState:
+        # Keep the optimized integration without the L2's wildcard S3 and Glue delete grants.
+        return sfn.CustomState(
             self,
             step_id,
-            query_string=query_string,
-            work_group="ghn-analytics",
-            query_execution_context=tasks.QueryExecutionContext(
-                database_name="ghn_analytics"
-            ),
-            integration_pattern=sfn.IntegrationPattern.RUN_JOB,
+            state_json={
+                "Type": "Task",
+                "Resource": f"arn:{Aws.PARTITION}:states:::athena:startQueryExecution.sync",
+                "Parameters": {
+                    "QueryString": query_string,
+                    "WorkGroup": self.workgroup.ref,
+                    "QueryExecutionContext": {"Database": self.database.ref},
+                },
+            },
         )
 
     def _grant_athena_permissions(
-        self, grantee: iam.IGrantable, base: BaseStack
+        self, grantee: iam.IGrantable, base: BaseStack, *,
+        write_paths: tuple[str, ...], write_tables: tuple[str, ...],
+        read_tables: tuple[str, ...] = (), vacuum: bool = False,
     ) -> None:
         """Grant S3, Glue Data Catalog, and Athena workgroup permissions."""
-        base.curated_bucket.grant_read_write(grantee)
-        base.athena_results_bucket.grant_read_write(grantee)
-        base.raw_bucket.grant_read(grantee)
+        for path in write_paths:
+            base.raw_bucket.grant_read(grantee, f"{path}/*")
+            base.raw_bucket.grant_put(grantee, f"{path}/*")
+            if vacuum:
+                base.raw_bucket.grant_delete(grantee, f"{path}/*")
+        base.athena_results_bucket.grant_read(grantee, "athena-results/*")
+        base.athena_results_bucket.grant_put(grantee, "athena-results/*")
+
+        glue_arn = f"arn:{self.partition}:glue:{self.region}:{self.account}"
+        if read_tables:
+            read_databases = sorted({table.split("/")[0] for table in read_tables})
+            iam.Grant.add_to_principal(
+                grantee=grantee,
+                actions=["glue:GetDatabase", "glue:GetTable"],
+                resource_arns=[
+                    f"{glue_arn}:catalog",
+                    *(f"{glue_arn}:database/{name}" for name in read_databases),
+                    *(f"{glue_arn}:table/{name}" for name in read_tables),
+                ],
+            )
+        write_databases = sorted({table.split("/")[0] for table in write_tables})
         iam.Grant.add_to_principal(
             grantee=grantee,
-            actions=[
-                "glue:CreateDatabase",
-                "glue:GetDatabase",
-                "glue:GetDatabases",
-                "glue:CreateTable",
-                "glue:GetTable",
-                "glue:GetTables",
-                "glue:UpdateTable",
-                "glue:GetPartition",
-                "glue:GetPartitions",
-                "glue:BatchCreatePartition",
-            ],
+            actions=["glue:GetDatabase", "glue:GetTable", "glue:UpdateTable"],
             resource_arns=[
-                f"arn:aws:glue:{self.region}:{self.account}:catalog",
-                f"arn:aws:glue:{self.region}:{self.account}:database/ghn_analytics",
-                f"arn:aws:glue:{self.region}:{self.account}:database/bronze_staging",
-                f"arn:aws:glue:{self.region}:{self.account}:table/ghn_analytics/*",
-                f"arn:aws:glue:{self.region}:{self.account}:table/bronze_staging/*",
+                f"{glue_arn}:catalog",
+                *(f"{glue_arn}:database/{name}" for name in write_databases),
+                *(f"{glue_arn}:table/{name}" for name in write_tables),
             ],
+        )
+        athena_arn = f"arn:{self.partition}:athena:{self.region}:{self.account}"
+        iam.Grant.add_to_principal(
+            grantee=grantee,
+            actions=["athena:GetDataCatalog"],
+            resource_arns=[f"{athena_arn}:datacatalog/AwsDataCatalog"],
         )
         iam.Grant.add_to_principal(
             grantee=grantee,
@@ -253,9 +295,9 @@ class AnalyticsStack(Stack):
                 "athena:StartQueryExecution",
                 "athena:StopQueryExecution",
                 "athena:GetQueryExecution",
-                "athena:GetQueryResults",
+                "athena:GetWorkGroup",
             ],
             resource_arns=[
-                f"arn:aws:athena:{self.region}:{self.account}:workgroup/ghn-analytics"
+                f"{athena_arn}:workgroup/{self.workgroup.ref}"
             ],
         )

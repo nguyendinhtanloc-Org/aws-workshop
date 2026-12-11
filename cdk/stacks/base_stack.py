@@ -48,14 +48,6 @@ class BaseStack(Stack):
             enable_key_rotation=True,
             removal_policy=RemovalPolicy.RETAIN,
         )
-        self.curated_data_key = kms.Key(
-            self,
-            "CuratedDataKey",
-            description="Encrypts S3 curated / analytics objects",
-            enable_key_rotation=True,
-            removal_policy=RemovalPolicy.RETAIN,
-        )
-
         # --- S3: raw landing (source of truth backup) ---------------------
         self.raw_bucket = s3.Bucket(
             self,
@@ -71,6 +63,7 @@ class BaseStack(Stack):
                 # hot for 30 days, archive to Glacier, and expire after one year.
                 s3.LifecycleRule(
                     id="raw-expiry",
+                    prefix="raw/",
                     enabled=True,
                     transitions=[
                         s3.Transition(
@@ -80,32 +73,6 @@ class BaseStack(Stack):
                     ],
                     expiration=Duration.days(365),
                     noncurrent_version_expiration=Duration.days(7),
-                )
-            ],
-            removal_policy=RemovalPolicy.RETAIN,
-        )
-
-        # --- S3: curated / analytics --------------------------------------
-        self.curated_bucket = s3.Bucket(
-            self,
-            "CuratedBucket",
-            encryption=s3.BucketEncryption.KMS,
-            encryption_key=self.curated_data_key,
-            bucket_name=f"{self.stack_name}-curated",
-            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
-            enforce_ssl=True,
-            versioned=True,
-            lifecycle_rules=[
-                s3.LifecycleRule(
-                    id="curated-tidy",
-                    enabled=True,
-                    transitions=[
-                        s3.Transition(
-                            storage_class=s3.StorageClass.INFREQUENT_ACCESS,
-                            transition_after=Duration.days(30),
-                        )
-                    ],
-                    noncurrent_version_expiration=Duration.days(30),
                 )
             ],
             removal_policy=RemovalPolicy.RETAIN,
@@ -163,7 +130,7 @@ class BaseStack(Stack):
         self.log_retention = logs.RetentionDays.ONE_MONTH
 
         CfnOutput(self, "RawBucketName", value=self.raw_bucket.bucket_name)
-        CfnOutput(self, "CuratedBucketName", value=self.curated_bucket.bucket_name)
+        CfnOutput(self, "DataBucketName", value=self.raw_bucket.bucket_name)
         CfnOutput(self, "AthenaResultsBucketName", value=self.athena_results_bucket.bucket_name)
         CfnOutput(self, "OrdersTableName", value=self.orders_table.table_name)
         CfnOutput(self, "OrderWatchlistTableName", value=self.watchlist_table.table_name)

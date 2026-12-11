@@ -10,22 +10,13 @@ from functools import lru_cache
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
+from shared.lakehouse import storage_client
 from shared.trino_client import execute_sql
 
 
 @lru_cache(maxsize=1)
 def minio_client() -> Any:
-    import boto3
-    from botocore.config import Config
-
-    return boto3.client(
-        "s3",
-        endpoint_url=os.environ["MINIO_ENDPOINT"],
-        aws_access_key_id=os.environ["MINIO_ACCESS_KEY"],
-        aws_secret_access_key=os.environ["MINIO_SECRET_KEY"],
-        config=Config(s3={"addressing_style": "path"}),
-        region_name="us-east-1",
-    )
+    return storage_client(local_endpoint=os.environ["MINIO_ENDPOINT"])
 
 
 def sql_string(value: Any) -> str:
@@ -39,7 +30,7 @@ def prepare_table(bucket: str) -> str:
     if not re.fullmatch(r"[a-z][a-z0-9_]*", table_name):
         raise ValueError("BRONZE_ICEBERG_TABLE must be a lowercase SQL identifier")
     name = f"iceberg.bronze.{table_name}"
-    location = sql_string(f"s3://{bucket}/tables/ghn_events")
+    location = sql_string(f"s3://{bucket}/bronze/events")
     create_sql = f"""CREATE TABLE IF NOT EXISTS {name} (
         event_id varchar, order_code varchar, status varchar, event_type varchar,
         source varchar, event_date date, event_time timestamp(6) with time zone,
@@ -58,7 +49,7 @@ def prepare_table(bucket: str) -> str:
             schema_name => 'bronze', table_name => {sql_string(table_name)},
             table_location => {location})""")
     definition = execute_sql(f"SHOW CREATE TABLE {name}")[0][0]
-    if f"s3://{bucket}/tables/ghn_events" not in definition:
+    if not any(f"s3://{bucket}/{path}" in definition for path in ("bronze/events", "tables/ghn_events")):
         raise RuntimeError("Bronze Iceberg table points to a different bucket")
     return name
 
@@ -79,7 +70,7 @@ def write_order(bucket: str, order: dict[str, Any], message: dict[str, Any]) -> 
     )
     event_id = str(uuid5(NAMESPACE_URL, f'ghn-sqs:{message["messageId"]}'))
     stem = f'{event_time.date()}_{ingest_time:%Y%m%dT%H%M%S%fZ}_{event_id}'
-    raw_key = f"raw/{stem}.json"
+    raw_key = f"bronze/json/{stem}.json"
     raw = json.dumps(order, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     metadata = {
         "source": source,

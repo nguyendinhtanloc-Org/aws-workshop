@@ -21,7 +21,6 @@ import simulate_webhook  # noqa: E402
 import sync_dimensions  # noqa: E402
 from demo_lakehouse_dataset import build_demo_events  # noqa: E402
 from project_bronze_to_staging import project_record  # noqa: E402
-from run_lakehouse_local import TERMINAL_STATUS_SQL  # noqa: E402
 
 
 def test_project_record_computes_attempt_and_lead_time() -> None:
@@ -62,10 +61,11 @@ def test_project_record_computes_attempt_and_lead_time() -> None:
 
 
 def test_terminal_status_sql_excludes_retryable_failures() -> None:
+    terminal_sql = (ROOT / 'sql' / '03_merge_orders.sql').read_text(encoding='utf-8')
     for retryable in ("'failed'", "'delivery_fail'", "'return_fail'", "'returning'"):
-        assert retryable not in TERMINAL_STATUS_SQL
+        assert retryable not in terminal_sql
     for terminal in ("'delivered'", "'returned'", "'cancel'", "'cancelled'", "'exception'", "'lost'", "'damage'", "'scrap'"):
-        assert terminal in TERMINAL_STATUS_SQL
+        assert terminal in terminal_sql
 
 
 def test_silver_merge_sql_uses_qualified_staging_table() -> None:
@@ -138,7 +138,7 @@ def test_init_lakehouse_evolves_missing_orders_redaction_columns() -> None:
         return []
 
     with patch.object(init_lakehouse_local, "execute_sql", side_effect=fake_execute):
-        assert init_lakehouse_local.main() == 0
+        assert init_lakehouse_local.main(["--env", "local"]) == 0
 
     assert any("ALTER TABLE iceberg.ghn_analytics.orders ADD COLUMN is_redacted boolean" in s for s in executed)
     assert any("ALTER TABLE iceberg.ghn_analytics.orders ADD COLUMN redacted_at timestamp(6) with time zone" in s for s in executed)
@@ -173,8 +173,11 @@ def test_redact_iceberg_filters_by_created_date_and_is_idempotent() -> None:
 def test_silver_orders_merge_fences_redacted_rows() -> None:
     sql_03 = (ROOT / "sql" / "03_merge_orders.sql").read_text(encoding="utf-8")
     assert "COALESCE(target.is_redacted, false) = false" in sql_03
-    runner = (ROOT / "scripts" / "run_lakehouse_local.py").read_text(encoding="utf-8")
-    assert "NOT COALESCE(t.is_redacted, false)" in runner
+    with patch.object(run_lakehouse_local, "execute_sql") as execute:
+        run_lakehouse_local.silver_orders("2026-12-01")
+    sql = execute.call_args.args[0]
+    assert "COALESCE(target.is_redacted, false) = false" in sql
+    assert "WHERE created_date = DATE '2026-12-01'" in sql
 
 
 def test_aws_and_local_ddl_column_parity() -> None:
@@ -183,7 +186,7 @@ def test_aws_and_local_ddl_column_parity() -> None:
     def extract_tables(sql_text: str) -> dict[str, list[str]]:
         tables: dict[str, list[str]] = {}
         pattern = re.compile(
-            r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(?:iceberg\.)?([a-z0-9_]+\.[a-z0-9_]+)\s*\((.*?)\)\s*(?:PARTITIONED|LOCATION|WITH|TBLPROPERTIES)",
+            r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(?:iceberg\.)?([a-z0-9_]+\.[a-z0-9_]+)\s*\((.*?)\n\)\s*(?:PARTITIONED|LOCATION|WITH|TBLPROPERTIES)",
             re.IGNORECASE | re.DOTALL,
         )
         for match in pattern.finditer(sql_text):

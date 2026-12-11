@@ -5,12 +5,13 @@ import hashlib
 import json
 import logging
 import os
-import time
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
-from typing import Any, cast
+from typing import Any
 
 from transformer import PHASE_RANK, _compute_delivery_attempt, _parse_ts
+
+from shared.lakehouse import athena_client, run_athena, storage_client
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -77,42 +78,10 @@ def _to_int(value: Any) -> int | None:
         return None
 
 
-def _run_athena_query(athena: Any, sql: str, workgroup: str, database: str = "ghn_analytics") -> str:
-    resp = athena.start_query_execution(
-        QueryString=sql,
-        QueryExecutionContext={"Database": database},
-        WorkGroup=workgroup,
-    )
-    qid = str(resp["QueryExecutionId"])
-    while True:
-        status = athena.get_query_execution(QueryExecutionId=qid)["QueryExecution"]["Status"]
-        state = str(status["State"])
-        if state == "SUCCEEDED":
-            return qid
-        if state in ("FAILED", "CANCELLED"):
-            reason = status.get("StateChangeReason", "unknown Athena failure")
-            raise RuntimeError(f"Athena query {qid} {state}: {reason}")
-        time.sleep(1.0)
-
-
-def _ensure_staging_table(athena: Any, curated_bucket: str, workgroup: str) -> None:
-    ddl = f"""
-    CREATE TABLE IF NOT EXISTS bronze_staging.normalized_orders (
-        event_id STRING, order_code STRING, client_order_code STRING,
-        shop_id STRING, status STRING, event_type STRING, source STRING,
-        created_at TIMESTAMP, updated_at TIMESTAMP, delivered_at TIMESTAMP,
-        created_date DATE, delivery_attempt INT, phase_rank INT,
-        weight DECIMAL(12, 2), shipping_fee DECIMAL(12, 2), cod_amount DECIMAL(12, 2),
-        lead_time_hours DECIMAL(8, 2),
-        to_name STRING, to_phone STRING, to_address STRING,
-        from_province_id INT, to_province_id INT, to_district_id INT,
-        service_type_id INT, payment_type_id INT,
-        raw_uri STRING, raw_sha256 STRING, ingest_time TIMESTAMP
-    )
-    LOCATION 's3://{curated_bucket}/iceberg/bronze_staging/normalized_orders/'
-    TBLPROPERTIES ('table_type' = 'ICEBERG', 'format' = 'PARQUET')
-    """
-    _run_athena_query(athena, ddl.strip(), workgroup, database="bronze_staging")
+def _timestamp_sql(value: str | None) -> str:
+    if value is None:
+        return "NULL"
+    return f"CAST(from_iso8601_timestamp({_sql_literal(value)}) AT TIME ZONE 'UTC' AS timestamp)"
 
 
 def build_staging_values_sql(
@@ -157,9 +126,9 @@ def build_staging_values_sql(
         _sql_literal(status),
         _sql_literal(order.get("event_type")),
         _sql_literal(source),
-        f"from_iso8601_timestamp({_sql_literal(created_iso)})" if created_iso else "NULL",
-        f"from_iso8601_timestamp({_sql_literal(updated_iso)})",
-        f"from_iso8601_timestamp({_sql_literal(delivered_iso)})" if delivered_iso else "NULL",
+        _timestamp_sql(created_iso),
+        _timestamp_sql(updated_iso),
+        _timestamp_sql(delivered_iso),
         f"DATE {_sql_literal(created_date)}" if created_date else "NULL",
         _sql_literal(attempt),
         _sql_literal(phase),
@@ -177,25 +146,24 @@ def build_staging_values_sql(
         _sql_literal(_to_int(order.get("payment_type_id"))),
         _sql_literal(raw_uri),
         _sql_literal(raw_sha),
-        f"from_iso8601_timestamp({_sql_literal(ingest_dt.isoformat())})",
+        _timestamp_sql(ingest_dt.isoformat()),
     ]
     return f"({', '.join(values)})"
 
 
 def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     """Project S3 Raw webhook/reconciliation envelopes into Athena bronze_staging."""
-    import boto3
-
-    day = str((event or {}).get("date") or datetime.now(UTC).strftime("%Y-%m-%d"))
+    requested_day = (event or {}).get("date")
+    day = date.fromisoformat(requested_day) if requested_day else datetime.now(UTC).date()
+    first_day = day if requested_day else day - timedelta(days=1)
     raw_bucket = os.environ["RAW_BUCKET_NAME"]
-    curated_bucket = os.environ["CURATED_BUCKET_NAME"]
     workgroup = os.environ.get("ATHENA_WORKGROUP", "ghn-analytics")
 
-    s3 = cast(Any, boto3).client("s3")
-    athena = cast(Any, boto3).client("athena")
-    _ensure_staging_table(athena, curated_bucket, workgroup)
+    s3 = storage_client()
+    athena = athena_client()
 
-    prefixes = (f"raw/webhook/{day}/", "raw/reconciliation/")
+    webhook_days = [day] if first_day == day else [first_day, day]
+    prefixes = (*[f"raw/webhook/{d}/" for d in webhook_days], "raw/reconciliation/")
     tuples: list[str] = []
     scanned_objects = 0
 
@@ -203,6 +171,8 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         paginator = s3.get_paginator("list_objects_v2")
         for page in paginator.paginate(Bucket=raw_bucket, Prefix=prefix):
             for obj in page.get("Contents", []):
+                if prefix == "raw/reconciliation/" and not first_day <= obj["LastModified"].date() <= day:
+                    continue
                 key = str(obj["Key"])
                 scanned_objects += 1
                 raw_bytes = s3.get_object(Bucket=raw_bucket, Key=key)["Body"].read()
@@ -234,8 +204,8 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             f"ON t.event_id = s.event_id "
             f"WHEN NOT MATCHED THEN INSERT ({col_list}) VALUES ({insert_list})"
         )
-        _run_athena_query(athena, merge_sql, workgroup, database="bronze_staging")
+        run_athena(merge_sql, client=athena, workgroup=workgroup, database="bronze_staging")
 
     logger.info("bronze projection complete date=%s objects=%s rows=%s", day, scanned_objects, len(tuples))
-    return {"date": day, "scanned_objects": scanned_objects, "projected_rows": len(tuples)}
+    return {"date": day.isoformat(), "scanned_objects": scanned_objects, "projected_rows": len(tuples)}
 

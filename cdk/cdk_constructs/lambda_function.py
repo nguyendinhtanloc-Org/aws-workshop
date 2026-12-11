@@ -67,7 +67,7 @@ class PipelineLambdaFunction(lambda_.Function):
             memory_size=memory_size,
             reserved_concurrent_executions=reserved_concurrent_executions,
             tracing=lambda_.Tracing.ACTIVE,
-            log_retention=log_retention,
+            log_group=logs.LogGroup(scope, f"{construct_id}Logs", retention=log_retention),
             retry_attempts=2,
             dead_letter_queue=dead_letter_queue,
             environment=environment or {},

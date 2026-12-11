@@ -12,6 +12,7 @@ from aws_cdk import aws_sns as sns
 from aws_cdk import aws_sns_subscriptions as subscriptions
 from constructs import Construct
 
+from stacks.analytics_stack import AnalyticsStack
 from stacks.base_stack import BaseStack
 from stacks.ingestion_stack import IngestionStack
 from stacks.processing_stack import ProcessingStack
@@ -27,6 +28,7 @@ class MonitoringStack(Stack):
         base: BaseStack,
         ingestion: IngestionStack,
         processing: ProcessingStack,
+        analytics: AnalyticsStack,
         **props: Any,
     ) -> None:
         super().__init__(scope, construct_id, **props)
@@ -59,6 +61,18 @@ class MonitoringStack(Stack):
         self._add_dashboard_widgets(base, ingestion, processing)
 
         self._add_alarms(base, ingestion, processing)
+        for name, metric in (
+            ("CurationFailed", analytics.curation_state_machine.metric_failed()),
+            ("CurationTimedOut", analytics.curation_state_machine.metric_timed_out()),
+            ("MaintenanceFailed", analytics.maintenance_state_machine.metric_failed()),
+            ("MaintenanceTimedOut", analytics.maintenance_state_machine.metric_timed_out()),
+            ("BronzeProjectorErrors", analytics.bronze_projector.metric_errors()),
+            ("BronzeProjectorThrottles", analytics.bronze_projector.metric_throttles()),
+        ):
+            cloudwatch.Alarm(
+                self, name, metric=metric, threshold=1, evaluation_periods=1,
+                treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
+            ).add_alarm_action(cw_actions.SnsAction(self.alert_topic))
 
         budget_email = self.node.try_get_context("budget_alert_email") or alert_email
 

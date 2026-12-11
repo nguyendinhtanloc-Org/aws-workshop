@@ -157,7 +157,7 @@ python3 scripts/run_lakehouse_local.py --maintain --retention 7d
 
 | Hạng mục | Môi trường Local (Docker) | Môi trường AWS (CDK) |
 |---|---|---|
-| **Object Storage** | MinIO (`warehouse`, `ghn-analytics-bronze`) | S3 `CuratedBucket` + `AthenaResultsBucket` ([BaseStack](../../cdk/stacks/base_stack.py)) |
+| **Object Storage** | MinIO (`warehouse`, `ghn-analytics-bronze`) | S3 `DataBucketName` (`raw/`, `bronze/`, `silver/`, `gold/`) + bucket k?t qu? Athena ([BaseStack](../../cdk/stacks/base_stack.py)) |
 | **Catalog** | Iceberg REST Catalog (`:8181`) | AWS Glue Data Catalog `ghn_analytics` & `bronze_staging` ([AnalyticsStack](../../cdk/stacks/analytics_stack.py)) |
 | **SQL Query Engine** | Trino 435 (`:8080`) | Amazon Athena Engine v3 Workgroup `ghn-analytics` |
 | **Điều phối lịch chạy** | `run_lakehouse_local.py --date ... --gold` & `--maintain` | **Sẵn sàng deploy:** 2 AWS Step Functions (`LakehouseCurationStateMachine` chạy mỗi giờ tại `:15`, `LakehouseMaintenanceStateMachine` chạy `OPTIMIZE`/`VACUUM` lúc `02:00 ICT`) |

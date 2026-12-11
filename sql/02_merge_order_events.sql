@@ -5,33 +5,15 @@
 
 MERGE INTO iceberg.ghn_analytics.order_events AS target
 USING (
-    SELECT
-        order_code,
-        status,
-        updated_at,
-        created_date,
-        delivery_attempt,
-        phase_rank,
-        event_id
-    FROM (
-        SELECT 
-            order_code,
-            status,
-            updated_at,
-            created_date,
-            delivery_attempt,
-            phase_rank,
-            COALESCE(
-                event_id,
-                to_hex(sha256(to_utf8(concat(order_code, '||', status, '||', to_iso8601(updated_at)))))
-            ) AS event_id,
-            ROW_NUMBER() OVER (
-                PARTITION BY order_code, status, updated_at, created_date
-                ORDER BY updated_at DESC
-            ) AS rn
-        FROM iceberg.bronze_staging.normalized_orders
-    ) deduplicated
-    WHERE rn = 1
+    SELECT order_code, status, updated_at, created_date,
+           max(delivery_attempt) AS delivery_attempt,
+           max(phase_rank) AS phase_rank,
+           COALESCE(min(event_id),
+               to_hex(sha256(to_utf8(concat(order_code, '||', status, '||', to_iso8601(updated_at)))))
+           ) AS event_id
+    FROM iceberg.bronze_staging.normalized_orders
+    /* created_date_filter */
+    GROUP BY order_code, status, updated_at, created_date
 ) AS source
 ON target.created_date = source.created_date 
    AND target.order_code = source.order_code

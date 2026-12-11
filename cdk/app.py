@@ -78,7 +78,7 @@ if not minimal:
     )
     monitoring = MonitoringStack(
         app, f"{project}-{env_name}-monitoring", env=env, base=base,
-        ingestion=ingestion, processing=processing,
+        ingestion=ingestion, processing=processing, analytics=analytics,
         description="CloudWatch dashboards, alarms, SNS alerts, budget",
     )
     analytics.add_dependency(base)

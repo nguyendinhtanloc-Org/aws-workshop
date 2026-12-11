@@ -216,10 +216,10 @@ def test_real_http_localstack_duplicate_and_failures(local_http, monkeypatch, br
         )
         assert consume_one(sqs, queue_url, processor.lambda_handler, wait=2)
         keys = [obj["Key"] for obj in minio.list_objects_v2(Bucket=bronze_bucket)["Contents"]]
-        raw_keys = [key for key in keys if key.startswith("raw/")]
+        raw_keys = [key for key in keys if key.startswith("bronze/json/")]
         assert len(raw_keys) == 1
         raw_key = raw_keys[0]
-        assert raw_key.startswith("raw/2026-11-17_")
+        assert raw_key.startswith("bronze/json/2026-11-17_")
         assert raw_key.endswith(".json")
         raw = minio.get_object(Bucket=bronze_bucket, Key=raw_key)["Body"].read()
         assert json.loads(raw) == record

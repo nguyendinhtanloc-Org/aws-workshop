@@ -1,9 +1,8 @@
 -- ============================================================================
 -- GHN Logistics Analytics Platform: Iceberg Tables DDL (Amazon Athena Engine v3)
 -- Target Catalog: AWS Glue Data Catalog (bronze_staging & ghn_analytics)
--- Replace ${CURATED_BUCKET} with the BaseStack CuratedBucketName output when
--- running manually in Athena Console; BronzeProjector Lambda substitutes it
--- automatically at runtime.
+-- Replace ${LAKEHOUSE_BUCKET} with the BaseStack DataBucketName output when
+-- running manually in Athena Console, or run scripts/init_lakehouse_local.py --env aws.
 -- ============================================================================
 
 CREATE DATABASE IF NOT EXISTS bronze_staging
@@ -16,16 +15,16 @@ COMMENT 'GHN Logistics Data Lakehouse - Silver and Gold layers';
 -- 0. Table: bronze_staging.normalized_orders (Typed Staging Input for MERGE)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS bronze_staging.normalized_orders (
-    event_id VARCHAR,
-    order_code VARCHAR,
-    client_order_code VARCHAR,
-    shop_id VARCHAR,
-    status VARCHAR,
-    event_type VARCHAR,
-    source VARCHAR,
-    created_at TIMESTAMP(6) WITH TIME ZONE,
-    updated_at TIMESTAMP(6) WITH TIME ZONE,
-    delivered_at TIMESTAMP(6) WITH TIME ZONE,
+    event_id STRING,
+    order_code STRING,
+    client_order_code STRING,
+    shop_id STRING,
+    status STRING,
+    event_type STRING,
+    source STRING,
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
+    delivered_at TIMESTAMP,
     created_date DATE,
     delivery_attempt INT,
     phase_rank INT,
@@ -33,19 +32,19 @@ CREATE TABLE IF NOT EXISTS bronze_staging.normalized_orders (
     shipping_fee DECIMAL(12, 2),
     cod_amount DECIMAL(12, 2),
     lead_time_hours DECIMAL(8, 2),
-    to_name VARCHAR,
-    to_phone VARCHAR,
-    to_address VARCHAR,
+    to_name STRING,
+    to_phone STRING,
+    to_address STRING,
     from_province_id INT,
     to_province_id INT,
     to_district_id INT,
     service_type_id INT,
     payment_type_id INT,
-    raw_uri VARCHAR,
-    raw_sha256 VARCHAR,
-    ingest_time TIMESTAMP(6) WITH TIME ZONE
+    raw_uri STRING,
+    raw_sha256 STRING,
+    ingest_time TIMESTAMP
 )
-LOCATION 's3://${CURATED_BUCKET}/iceberg/bronze_staging/normalized_orders/'
+LOCATION 's3://${LAKEHOUSE_BUCKET}/bronze/normalized_orders/'
 TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'
@@ -55,17 +54,17 @@ TBLPROPERTIES (
 -- 1. Table: ghn_analytics.order_events (Silver Append-only Event Log)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS ghn_analytics.order_events (
-    order_code VARCHAR,
-    status VARCHAR,
-    updated_at TIMESTAMP(6) WITH TIME ZONE,
+    order_code STRING,
+    status STRING,
+    updated_at TIMESTAMP,
     created_date DATE,
-    event_id VARCHAR,
+    event_id STRING,
     delivery_attempt INT,
     phase_rank INT,
-    ingested_at TIMESTAMP(6) WITH TIME ZONE
+    ingested_at TIMESTAMP
 )
 PARTITIONED BY (created_date)
-LOCATION 's3://${CURATED_BUCKET}/iceberg/ghn_analytics/order_events/'
+LOCATION 's3://${LAKEHOUSE_BUCKET}/silver/order_events/'
 TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'
@@ -75,35 +74,35 @@ TBLPROPERTIES (
 -- 2. Table: ghn_analytics.orders (Silver Current State Snapshot)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS ghn_analytics.orders (
-    order_code VARCHAR,
-    client_order_code VARCHAR,
-    shop_id VARCHAR,
-    status VARCHAR,
+    order_code STRING,
+    client_order_code STRING,
+    shop_id STRING,
+    status STRING,
     is_terminal BOOLEAN,
     delivery_attempt INT,
     phase_rank INT,
-    created_at TIMESTAMP(6) WITH TIME ZONE,
+    created_at TIMESTAMP,
     created_date DATE,
-    updated_at TIMESTAMP(6) WITH TIME ZONE,
-    delivered_at TIMESTAMP(6) WITH TIME ZONE,
+    updated_at TIMESTAMP,
+    delivered_at TIMESTAMP,
     weight DECIMAL(12, 2),
     shipping_fee DECIMAL(12, 2),
     cod_amount DECIMAL(12, 2),
     lead_time_hours DECIMAL(8, 2),
-    to_name VARCHAR,
-    to_phone VARCHAR,
-    to_address VARCHAR,
+    to_name STRING,
+    to_phone STRING,
+    to_address STRING,
     is_redacted BOOLEAN,
-    redacted_at TIMESTAMP(6) WITH TIME ZONE,
+    redacted_at TIMESTAMP,
     from_province_id INT,
     to_province_id INT,
     to_district_id INT,
     service_type_id INT,
     payment_type_id INT,
-    ingested_at TIMESTAMP(6) WITH TIME ZONE
+    ingested_at TIMESTAMP
 )
 PARTITIONED BY (created_date, bucket(16, order_code))
-LOCATION 's3://${CURATED_BUCKET}/iceberg/ghn_analytics/orders/'
+LOCATION 's3://${LAKEHOUSE_BUCKET}/silver/orders/'
 TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'
@@ -127,10 +126,10 @@ CREATE TABLE IF NOT EXISTS ghn_analytics.delivery_kpis (
     return_rate_pct DOUBLE,
     total_cod_amount DECIMAL(14, 2),
     total_shipping_fee DECIMAL(14, 2),
-    aggregated_at TIMESTAMP(6) WITH TIME ZONE
+    aggregated_at TIMESTAMP
 )
 PARTITIONED BY (created_date)
-LOCATION 's3://${CURATED_BUCKET}/iceberg/ghn_analytics/delivery_kpis/'
+LOCATION 's3://${LAKEHOUSE_BUCKET}/gold/delivery_kpis/'
 TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'
@@ -140,15 +139,15 @@ TBLPROPERTIES (
 -- 4. Master Data Dimensions (Star Schema Enrichment - Zero PII)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS ghn_analytics.dim_shops (
-    shop_id VARCHAR,
-    shop_name VARCHAR,
-    category VARCHAR,
+    shop_id STRING,
+    shop_name STRING,
+    category STRING,
     origin_province_id INT,
-    tier VARCHAR,
+    tier STRING,
     is_live_sandbox BOOLEAN,
-    updated_at TIMESTAMP(6) WITH TIME ZONE
+    updated_at TIMESTAMP
 )
-LOCATION 's3://${CURATED_BUCKET}/iceberg/ghn_analytics/dim_shops/'
+LOCATION 's3://${LAKEHOUSE_BUCKET}/silver/dimensions/dim_shops/'
 TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'
@@ -156,11 +155,11 @@ TBLPROPERTIES (
 
 CREATE TABLE IF NOT EXISTS ghn_analytics.dim_provinces (
     province_id INT,
-    province_name VARCHAR,
-    region VARCHAR,
-    updated_at TIMESTAMP(6) WITH TIME ZONE
+    province_name STRING,
+    region STRING,
+    updated_at TIMESTAMP
 )
-LOCATION 's3://${CURATED_BUCKET}/iceberg/ghn_analytics/dim_provinces/'
+LOCATION 's3://${LAKEHOUSE_BUCKET}/silver/dimensions/dim_provinces/'
 TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'
@@ -168,12 +167,12 @@ TBLPROPERTIES (
 
 CREATE TABLE IF NOT EXISTS ghn_analytics.dim_services (
     service_type_id INT,
-    service_name VARCHAR,
+    service_name STRING,
     sla_intra_region_hours DOUBLE,
     sla_inter_region_hours DOUBLE,
-    updated_at TIMESTAMP(6) WITH TIME ZONE
+    updated_at TIMESTAMP
 )
-LOCATION 's3://${CURATED_BUCKET}/iceberg/ghn_analytics/dim_services/'
+LOCATION 's3://${LAKEHOUSE_BUCKET}/silver/dimensions/dim_services/'
 TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'
@@ -184,10 +183,10 @@ TBLPROPERTIES (
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS ghn_analytics.shop_daily_kpis (
     created_date DATE,
-    shop_id VARCHAR,
-    shop_name VARCHAR,
-    category VARCHAR,
-    tier VARCHAR,
+    shop_id STRING,
+    shop_name STRING,
+    category STRING,
+    tier STRING,
     total_orders INT,
     delivered_orders INT,
     first_attempt_delivered INT,
@@ -203,10 +202,10 @@ CREATE TABLE IF NOT EXISTS ghn_analytics.shop_daily_kpis (
     return_rate_pct DOUBLE,
     total_cod_amount DECIMAL(14, 2),
     total_shipping_fee DECIMAL(14, 2),
-    aggregated_at TIMESTAMP(6) WITH TIME ZONE
+    aggregated_at TIMESTAMP
 )
 PARTITIONED BY (created_date)
-LOCATION 's3://${CURATED_BUCKET}/iceberg/ghn_analytics/shop_daily_kpis/'
+LOCATION 's3://${LAKEHOUSE_BUCKET}/gold/shop_daily_kpis/'
 TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'
@@ -215,13 +214,13 @@ TBLPROPERTIES (
 CREATE TABLE IF NOT EXISTS ghn_analytics.route_kpis (
     created_date DATE,
     from_province_id INT,
-    from_province_name VARCHAR,
-    from_region VARCHAR,
+    from_province_name STRING,
+    from_region STRING,
     to_province_id INT,
-    to_province_name VARCHAR,
-    to_region VARCHAR,
+    to_province_name STRING,
+    to_region STRING,
     service_type_id INT,
-    service_name VARCHAR,
+    service_name STRING,
     is_inter_region BOOLEAN,
     total_orders INT,
     delivered_orders INT,
@@ -234,10 +233,10 @@ CREATE TABLE IF NOT EXISTS ghn_analytics.route_kpis (
     return_rate_pct DOUBLE,
     total_cod_amount DECIMAL(14, 2),
     total_shipping_fee DECIMAL(14, 2),
-    aggregated_at TIMESTAMP(6) WITH TIME ZONE
+    aggregated_at TIMESTAMP
 )
 PARTITIONED BY (created_date)
-LOCATION 's3://${CURATED_BUCKET}/iceberg/ghn_analytics/route_kpis/'
+LOCATION 's3://${LAKEHOUSE_BUCKET}/gold/route_kpis/'
 TBLPROPERTIES (
     'table_type' = 'ICEBERG',
     'format' = 'PARQUET'

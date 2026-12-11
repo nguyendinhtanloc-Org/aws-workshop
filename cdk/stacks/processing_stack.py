@@ -41,19 +41,16 @@ class ProcessingStack(Stack):
             code_path="build/lambda-processor",
             timeout=Duration.minutes(2),
             memory_size=1024,
-            reserved_concurrent_executions=20,
+            reserved_concurrent_executions=5,
             dead_letter_queue=self.processing_dlq,
             environment={
                 "ORDERS_TABLE_NAME": base.orders_table.table_name,
-                "CURATED_BUCKET_NAME": base.curated_bucket.bucket_name,
                 "DLQ_URL": self.processing_dlq.queue_url,
             },
             log_retention=base.log_retention,
         )
 
-        # DynamoDB L2 names its data grants with a "_data" suffix.
-        base.orders_table.grant_read_write_data(self.processor)
-        base.curated_bucket.grant_read(self.processor)
+        base.orders_table.grant(self.processor, "dynamodb:PutItem")
         self.processing_dlq.grant_send_messages(self.processor)
         # One message per invocation lets a failure retry without replaying
         # other FIFO messages. The event source also grants consume permissions.
@@ -62,7 +59,7 @@ class ProcessingStack(Stack):
         )
 
         # Explicit replay of legacy S3 batches still needs read access.
-        base.raw_bucket.grant_read(self.processor)
+        base.raw_bucket.grant_read(self.processor, "raw/*")
 
         CfnOutput(self, "ProcessorFunctionName", value=self.processor.function_name)
         CfnOutput(self, "ProcessingDLQUrl", value=self.processing_dlq.queue_url)
