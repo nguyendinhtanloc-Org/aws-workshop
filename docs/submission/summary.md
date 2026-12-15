@@ -75,12 +75,17 @@ Các doanh nghiệp E-commerce/Merchant xử lý **30.000+ đơn hàng/ngày** (
 - **PII & BI Verification:** Xác thực qua `scripts/scan_pii.py` và `scripts/verify_bi_kpis.py`.
 
 ### Minh chứng triển khai trên AWS Console (Placeholders)
-- `<!-- TODO: Ảnh 1 — AWS CloudFormation: 5 CDK stacks CREATE_COMPLETE -->`
+- **Ảnh 1 — AWS CloudFormation (5 CDK stacks `CREATE_COMPLETE` / `UPDATE_COMPLETE`):**
+  ![AWS CloudFormation 5 Stacks](aws-console-cloudformation.png)
 - `<!-- TODO: Ảnh 2 — API Gateway + Webhook Receiver Lambda + SQS FIFO -->`
-- `<!-- TODO: Ảnh 3 — DynamoDB Orders table items (<15ms lookup) -->`
-- `<!-- TODO: Ảnh 4 — AWS Step Functions Curation & Maintenance execution Succeeded -->`
-- `<!-- TODO: Ảnh 5 — Amazon Athena v3 query kết quả bảng Iceberg & Masked Views -->`
-- `<!-- TODO: Ảnh 6 — Amazon CloudWatch Dashboard & Alarms + SNS -->`
+- **Ảnh 3 — DynamoDB `Orders` table (`pk=ORDER#LYPB9X` khớp 100% với Athena Silver):**
+  ![Amazon DynamoDB Orders Table](aws-console-dynamodb.png)
+- **Ảnh 4 — AWS Step Functions (`LakehouseCurationStateMachine` chạy xanh 6 bước `Succeeded`):**
+  ![AWS Step Functions Execution](aws-console-stepfunctions.png)
+- **Ảnh 5 — Amazon Athena v3 query bảng Iceberg & View `orders_masked` (`0.25 KB` scanned, 8 tables + 1 view):**
+  ![Amazon Athena v3 Iceberg & Masked View](aws-console-athena-iceberg.png)
+- **Ảnh 6 — Amazon CloudWatch Alarms (12/12 Alarms `OK`, đã bật SNS Actions):**
+  ![Amazon CloudWatch Alarms](aws-console-cloudwatch-alarms.png)
 - `<!-- TODO: Ảnh 7 — Amazon QuickSight Dashboard (KPI vận hành) -->`
 
 ### Quy trình Dọn dẹp tài nguyên (Clean-up)
