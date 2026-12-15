@@ -212,5 +212,7 @@ aws secretsmanager put-secret-value \
 - [docs/data-contracts.md](docs/data-contracts.md) — Ánh xạ trường dữ liệu giữa GHN API, Webhook, DynamoDB và Iceberg.
 - [docs/local-webhook-guide.md](docs/local-webhook-guide.md) — Hướng dẫn kết nối GHN Staging Webhook về môi trường local.
 - [docs/runbook.md](docs/runbook.md) — Quy trình vận hành, xử lý cảnh báo, DLQ replay và backfill.
+- [docs/cleanup.md](docs/cleanup.md) — Hướng dẫn dọn dẹp triệt để tài nguyên AWS (`cdk destroy` + tài nguyên `RETAIN`) và Local Docker.
+- [docs/submission/summary.md](docs/submission/summary.md) & [aws-architecture.drawio.xml](docs/submission/aws-architecture.drawio.xml) — Hồ sơ tóm tắt nhóm và sơ đồ kiến trúc AWS (draw.io) nộp FCAJ.
 - [docs/PROPOSAL.md](docs/PROPOSAL.md) & [docs/adr/](docs/adr/) — Hồ sơ thiết kế hệ thống và lịch sử quyết định kiến trúc.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Quy tắc đặt tên file, nhánh, commit và tiêu chuẩn kiểm thử.
