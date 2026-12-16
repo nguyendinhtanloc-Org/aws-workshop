@@ -77,16 +77,19 @@ Các doanh nghiệp E-commerce/Merchant xử lý **30.000+ đơn hàng/ngày** (
 ### Minh chứng triển khai trên AWS Console (Placeholders)
 - **Ảnh 1 — AWS CloudFormation (5 CDK stacks `CREATE_COMPLETE` / `UPDATE_COMPLETE`):**
   ![AWS CloudFormation 5 Stacks](aws-console-cloudformation.png)
-- `<!-- TODO: Ảnh 2 — API Gateway + Webhook Receiver Lambda + SQS FIFO -->`
+- **Ảnh 2 — Amazon SQS FIFO & DLQs (`WebhookQueue.fifo` & 0 messages trong toàn bộ DLQ):**
+  ![Amazon SQS FIFO & DLQ](aws-console-ingestion.png)
 - **Ảnh 3 — DynamoDB `Orders` table (`pk=ORDER#LYPB9X` khớp 100% với Athena Silver):**
   ![Amazon DynamoDB Orders Table](aws-console-dynamodb.png)
 - **Ảnh 4 — AWS Step Functions (`LakehouseCurationStateMachine` chạy xanh 6 bước `Succeeded`):**
   ![AWS Step Functions Execution](aws-console-stepfunctions.png)
-- **Ảnh 5 — Amazon Athena v3 query bảng Iceberg & View `orders_masked` (`0.25 KB` scanned, 8 tables + 1 view):**
+- **Ảnh 5 — Amazon Athena v3 query bảng Iceberg & View `orders_masked` (`2.12 KB` scanned trên 3.901 đơn, đa shop, `delivery_attempt` 1 & 2, che mờ PII `K***` / `098*****55`):**
   ![Amazon Athena v3 Iceberg & Masked View](aws-console-athena-iceberg.png)
-- **Ảnh 6 — Amazon CloudWatch Alarms (12/12 Alarms `OK`, đã bật SNS Actions):**
+- **Ảnh 6 — Amazon CloudWatch Alarms (12/12 `OK`) & Dashboard `GHN-Pipeline-Ops` (`6.68K` webhook invocations, `6.66K` processor runs, `0` errors):**
   ![Amazon CloudWatch Alarms](aws-console-cloudwatch-alarms.png)
-- `<!-- TODO: Ảnh 7 — Amazon QuickSight Dashboard (KPI vận hành) -->`
+  ![Amazon CloudWatch Dashboard GHN-Pipeline-Ops](aws-console-cloudwatch-dashboard.png)
+- **Ảnh 7 — Amazon QuickSight Dashboard (`GHN LOGISTICS OPERATIONS & SLA ANALYTICS` — 3.901 đơn, 5 KPI Cards + 6 Charts/Heatmap/Leaderboard, 0 PII):**
+  ![Amazon QuickSight Dashboard](aws-console-quicksight.png)
 
 ### Quy trình Dọn dẹp tài nguyên (Clean-up)
 Xem hướng dẫn chi tiết từng lệnh (bao gồm `cdk destroy --all` và xóa toàn bộ tài nguyên `RemovalPolicy.RETAIN`) tại [docs/cleanup.md](../cleanup.md).
