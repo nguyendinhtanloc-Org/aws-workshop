@@ -15,11 +15,11 @@
 
 | Thành viên | Vai trò / Module phụ trách | Phạm vi chính |
 |---|---|---|
-| **Member 1** | Tech Lead & Webhook Ingestion | Docker local harness, API Gateway + HMAC-SHA256, Webhook Receiver Lambda, SQS FIFO, 03:00 AM Reconciliation Job |
-| **Member 2** | Real-Time Serving & State Machine | Processor Lambda, 2-Level Hierarchical State Machine (`delivery_attempt`, `phase_rank`, `is_terminal`), DynamoDB Conditional Writes, Bronze Parquet dump |
+| **Member 1** *(Nguyễn Tiến Đạt)* | Tech Lead & Webhook Ingestion | Docker local harness, API Gateway + HMAC-SHA256, Webhook Receiver Lambda, SQS FIFO, 03:00 AM Reconciliation Job |
+| **Member 2** *(Đinh Hoàng Phương)* | Real-Time Serving & State Machine | Processor Lambda, 2-Level Hierarchical State Machine (`delivery_attempt`, `phase_rank`, `is_terminal`), DynamoDB Conditional Writes, Bronze Parquet dump |
 | **Member 3** *(Nguyễn Đình Tấn Lộc)* | Data Lakehouse & Athena Iceberg | Apache Iceberg v2 DDL (`silver.order_events`, `silver.orders`, `gold.*`), Athena v3 Serverless `MERGE INTO`, Partition Pruning, AWS Step Functions (Hourly Curation & 02:00 AM `OPTIMIZE`/`VACUUM`) |
-| **Member 4** | Data Governance, Security & Compliance | AWS KMS CMK, IAM Least Privilege Matrix, S3 Lifecycle, PII Masking Views & Redaction tuân thủ Luật 91/2025/QH15 |
-| **Member 5** | QA, Chaos Testing & BI | Webhook & 60-day multi-shop dataset simulator, 6-scenario Chaos Test Suite (`TC-01`..`TC-06`), Amazon QuickSight Dashboard |
+| **Member 4** *(Nguyễn Vũ Minh)* | Data Governance, Security & Compliance | AWS KMS CMK, IAM Least Privilege Matrix, S3 Lifecycle, PII Masking Views & Redaction tuân thủ Luật 91/2025/QH15 |
+| **Member 5** *(Võ Minh Khôi)* | QA, Chaos Testing & BI | Webhook & 60-day multi-shop dataset simulator, 6-scenario Chaos Test Suite (`TC-01`..`TC-06`), Amazon QuickSight Dashboard |
 
 ---
 

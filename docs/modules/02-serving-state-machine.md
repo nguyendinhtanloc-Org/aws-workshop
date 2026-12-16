@@ -1,6 +1,6 @@
 # Module 02: Real-time Serving, Processor & Two-Level State Machine
 
-- **Thành viên phụ trách:** Member 2 *(Real-time Serving & State Machine Engineer)*
+- **Thành viên phụ trách:** Member 2 — Đinh Hoàng Phương *(Real-time Serving & State Machine Engineer)*
 - **Kiến trúc tham chiếu:** [ADR 002](../adr/002-dynamodb-partition-key.md), [docs/architecture.md](../architecture.md)
 
 ---

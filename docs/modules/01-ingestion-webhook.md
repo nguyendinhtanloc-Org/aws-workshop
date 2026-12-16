@@ -1,6 +1,6 @@
 # Module 01: Ingestion, Local Harness, Webhook & Reconciliation
 
-- **Thành viên phụ trách:** Member 1 *(Tech Lead & Webhook Ingestion)*
+- **Thành viên phụ trách:** Member 1 — Nguyễn Tiến Đạt *(Tech Lead & Webhook Ingestion)*
 - **Kiến trúc tham chiếu:** [ADR 004](../adr/004-webhook-first-over-polling.md), [docs/local-webhook-guide.md](../local-webhook-guide.md)
 
 ---
