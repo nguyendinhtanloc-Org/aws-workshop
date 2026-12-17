@@ -6,7 +6,7 @@
 - **Lĩnh vực / Use-case:** Data Engineering / Serverless Analytics / Event-Driven Logistics Pipeline
 - **Repository mã nguồn:** [https://github.com/nguyendinhtanloc-Org/aws-workshop](https://github.com/nguyendinhtanloc-Org/aws-workshop)
 - **Workshop Website (FCAJ):** [https://nguyendinhtanloc-org.github.io/ndtloc_fcaj/](https://nguyendinhtanloc-org.github.io/ndtloc_fcaj/) ([GitHub repo](https://github.com/nguyendinhtanloc-Org/ndtloc_fcaj))
-- **Live Demo / Video Minh chứng:** `<!-- TODO: Chèn link YouTube / Drive Video Demo End-to-End -->`
+- **Live Demo / Video Minh chứng:** [Xem Video Demo End-to-End trên AWS (Google Drive)](https://drive.google.com/file/d/1dhVB-bGcnkiNKpHfWtj2x_kJcyd5wAnU/view?usp=sharing)
 - **Sơ đồ kiến trúc AWS (`.xml` & `.png`):** [aws-architecture.drawio.xml](aws-architecture.drawio.xml) | [aws-architecture.png](aws-architecture.png)
 
 ![GHN Logistics Analytics Platform — AWS Architecture](aws-architecture.png)
