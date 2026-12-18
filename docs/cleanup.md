@@ -29,8 +29,9 @@ cd ..
 
 *(Nếu dùng PowerShell trên Windows, thay `cdk` bằng `cdk.cmd`.)*
 
-> **Minh chứng AWS Console (Placeholder):**  
-> `<!-- TODO: Chèn ảnh chụp CloudFormation Console xác nhận 5 stacks đã DELETE_COMPLETE -->`
+**Minh chứng AWS CloudFormation Console (xác nhận toàn bộ stacks đã xóa sạch):**
+
+![AWS CloudFormation Clean-up](submission/aws-console-cleanup-cfn.png)
 
 ---
 
@@ -139,8 +140,9 @@ Amazon QuickSight tính phí theo tháng (`~$24/Author/tháng`) và không nằm
 
 Sau 24 giờ, mở **AWS Billing & Cost Management → Cost Explorer** để xác nhận không còn chi phí phát sinh từ Lambda, DynamoDB, S3, KMS, Secrets Manager hoặc QuickSight.
 
-> **Minh chứng Clean-up (Placeholder):**  
-> `<!-- TODO: Chèn ảnh chụp S3 / CloudFormation / Billing sau khi dọn dẹp tài nguyên -->`
+**Minh chứng AWS Billing sau khi dọn dẹp tài nguyên:**
+
+![AWS Billing Clean-up](submission/aws-console-cleanup-billing.png)
 
 ---
 
