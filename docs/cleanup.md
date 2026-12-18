@@ -29,8 +29,9 @@ cd ..
 
 *(Nếu dùng PowerShell trên Windows, thay `cdk` bằng `cdk.cmd`.)*
 
-> **Minh chứng AWS Console (Placeholder):**  
-> `<!-- TODO: Chèn ảnh chụp CloudFormation Console xác nhận 5 stacks đã DELETE_COMPLETE -->`
+**Minh chứng AWS CloudFormation Console (xác nhận toàn bộ stacks đã xóa sạch):**
+
+![AWS CloudFormation Clean-up](submission/aws-console-cleanup-cfn.png)
 
 ---
 
@@ -43,24 +44,20 @@ Kiểm tra danh sách bucket thuộc dự án:
 aws s3 ls | grep "${PROJECT}-${ENV_NAME}"
 ```
 
-Với mỗi bucket (ví dụ `ghn-analytics-dev-raw-...`, `ghn-analytics-dev-curated-...`), xóa toàn bộ object (bao gồm cả các phiên bản cũ nếu bật Versioning) rồi xóa bucket:
+Với mỗi bucket (ví dụ `ghn-analytics-dev-base-raw-<ACCOUNT_ID>`, `ghn-analytics-dev-base-curated-<ACCOUNT_ID>`), cần xóa sạch toàn bộ object (bao gồm cả Object Versions & Delete Markers vì bucket bật Versioning) rồi mới xóa bucket.
+
+> [!NOTE]
+> Vì API `aws s3api delete-objects` giới hạn tối đa **1.000 phiên bản/lần gọi** (trong khi bucket có thể chứa hàng chục nghìn versions), nên dùng `boto3` để tự động phân trang và xóa sạch theo từng lô:
 
 ```bash
 # Thay <BUCKET_NAME> bằng tên bucket thực tế từ lệnh trên
-aws s3 rm s3://<BUCKET_NAME> --recursive
-
-# Nếu bucket có bật Versioning, xóa toàn bộ Object Versions & Delete Markers:
-aws s3api delete-objects \
-  --bucket <BUCKET_NAME> \
-  --delete "$(aws s3api list-object-versions --bucket <BUCKET_NAME> \
-  --query '{Objects: Versions[].{Key:Key,VersionId:VersionId}}' --output json)" 2>/dev/null || true
-
-aws s3api delete-objects \
-  --bucket <BUCKET_NAME> \
-  --delete "$(aws s3api list-object-versions --bucket <BUCKET_NAME> \
-  --query '{Objects: DeleteMarkers[].{Key:Key,VersionId:VersionId}}' --output json)" 2>/dev/null || true
-
-aws s3 rb s3://<BUCKET_NAME> --force
+python -c "
+import boto3
+s3 = boto3.resource('s3', region_name='ap-southeast-1')
+b = s3.Bucket('<BUCKET_NAME>')
+b.object_versions.delete()
+b.delete()
+"
 ```
 
 #### 2.2. Xóa các bảng DynamoDB (`orders`, `watchlist`, `recon-state`)
@@ -105,9 +102,13 @@ aws secretsmanager delete-secret --secret-id <SECRET_NAME> --force-delete-withou
 > KMS CMK có phí `$1.00/key/tháng` và AWS yêu cầu thời gian chờ tối thiểu **7 ngày** trước khi xóa vĩnh viễn.
 
 ```bash
-aws kms list-aliases --query "Aliases[?contains(AliasName, '${PROJECT}')].[AliasName,TargetKeyId]" --output table
+# Liệt kê các Customer-Managed KMS Keys (khóa do BaseStack tạo không gắn Alias, nhận diện qua Description)
+for k in $(aws kms list-keys --query "Keys[].KeyId" --output text); do
+  aws kms describe-key --key-id "$k" \
+    --query "[KeyMetadata][?KeyManager=='CUSTOMER'].[KeyId,KeyState,Description]" --output text
+done
 
-# Đặt lịch xóa sau 7 ngày (thay <KEY_ID> bằng TargetKeyId)
+# Đặt lịch xóa sau 7 ngày (thay <KEY_ID> bằng KeyId của raw_data_key và curated_data_key)
 aws kms schedule-key-deletion --key-id <KEY_ID> --pending-window-in-days 7
 ```
 
@@ -117,9 +118,9 @@ aws kms schedule-key-deletion --key-id <KEY_ID> --pending-window-in-days 7
 # Xóa Glue Database (nếu tạo thủ công hoặc còn sót)
 aws glue delete-database --name ghn_analytics 2>/dev/null || true
 
-# Liệt kê và xóa CloudWatch Log Groups của dự án
+# Liệt kê và xóa CloudWatch Log Groups của dự án (CDK đặt tên trực tiếp theo prefix ${PROJECT}-${ENV_NAME})
 for lg in $(aws logs describe-log-groups \
-  --log-group-name-prefix "/aws/lambda/${PROJECT}-${ENV_NAME}" \
+  --log-group-name-prefix "${PROJECT}-${ENV_NAME}" \
   --query "logGroups[].logGroupName" --output text); do
   aws logs delete-log-group --log-group-name "$lg"
 done
@@ -139,8 +140,13 @@ Amazon QuickSight tính phí theo tháng (`~$24/Author/tháng`) và không nằm
 
 Sau 24 giờ, mở **AWS Billing & Cost Management → Cost Explorer** để xác nhận không còn chi phí phát sinh từ Lambda, DynamoDB, S3, KMS, Secrets Manager hoặc QuickSight.
 
-> **Minh chứng Clean-up (Placeholder):**  
-> `<!-- TODO: Chèn ảnh chụp S3 / CloudFormation / Billing sau khi dọn dẹp tài nguyên -->`
+**Minh chứng AWS Billing sau khi dọn dẹp tài nguyên:**
+
+![AWS Billing Clean-up](submission/aws-console-cleanup-billing.png)
+
+**Minh chứng AWS Credits (tổng chi phí ước tính cả workshop chỉ `$1.24`, còn lại `$198.76 / $200.00`):**
+
+![AWS Credits Summary](submission/aws-console-cleanup-credits.jpg)
 
 ---
 

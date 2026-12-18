@@ -305,9 +305,25 @@ class AnalyticsStack(Stack):
             targets.SfnStateMachine(self.maintenance_state_machine)
         )
 
+        # --- QuickSight / BI least-privilege IAM Role ------------------------
+        # Grants read-only Athena/Glue/S3/KMS access strictly to the 3 zero-PII
+        # Gold tables (delivery_kpis, shop_daily_kpis, route_kpis). Raw landing
+        # and Silver PII tables (ghn_analytics.orders) are explicitly excluded.
+        self.quicksight_bi_role = self._create_quicksight_bi_role(base)
+
         CfnOutput(self, "GlueDatabaseName", value=self.database.ref)
         CfnOutput(self, "StagingDatabaseName", value=self.staging_database.ref)
         CfnOutput(self, "AthenaWorkgroup", value=self.workgroup.ref)
+        CfnOutput(
+            self,
+            "QuickSightBiRoleArn",
+            value=self.quicksight_bi_role.role_arn,
+        )
+        CfnOutput(
+            self,
+            "QuickSightBiRoleName",
+            value=self.quicksight_bi_role.role_name,
+        )
         CfnOutput(
             self,
             "CurationStateMachineArn",
@@ -411,3 +427,84 @@ class AnalyticsStack(Stack):
                 f"{athena_arn}:workgroup/{self.workgroup.ref}"
             ],
         )
+
+    def _create_quicksight_bi_role(self, base: BaseStack) -> iam.Role:
+        """Create a least-privilege IAM role for Amazon QuickSight (Gold tables only)."""
+        gold_tables = (
+            "delivery_kpis",
+            "shop_daily_kpis",
+            "route_kpis",
+        )
+        role = iam.Role(
+            self,
+            "QuickSightBiRole",
+            assumed_by=iam.ServicePrincipal("quicksight.amazonaws.com"),
+            description=(
+                "Least-privilege BI role for Amazon QuickSight: read-only access "
+                "to Gold KPI Iceberg tables (zero PII) via Athena workgroup ghn-analytics."
+            ),
+        )
+
+        # S3 curated bucket (only Gold KPI prefixes) + automatic KMS decrypt on CuratedDataKey.
+        for table in gold_tables:
+            base.curated_bucket.grant_read(role, f"iceberg/ghn_analytics/{table}/*")
+
+        # S3 Athena query results scratch space.
+        base.athena_results_bucket.grant_read(role, "athena-results/*")
+        base.athena_results_bucket.grant_put(role, "athena-results/*")
+
+        # Glue Data Catalog read-only metadata strictly scoped to the 3 Gold tables.
+        glue_arn = f"arn:{self.partition}:glue:{self.region}:{self.account}"
+        iam.Grant.add_to_principal(
+            grantee=role,
+            actions=[
+                "glue:GetDatabase",
+                "glue:GetDatabases",
+                "glue:GetTable",
+                "glue:GetTables",
+                "glue:GetPartition",
+                "glue:GetPartitions",
+                "glue:BatchGetPartition",
+            ],
+            resource_arns=[
+                f"{glue_arn}:catalog",
+                f"{glue_arn}:database/{self.database.ref}",
+                *(f"{glue_arn}:table/{self.database.ref}/{table}" for table in gold_tables),
+            ],
+        )
+
+        # Athena discovery + query execution scoped to ghn-analytics workgroup.
+        athena_arn = f"arn:{self.partition}:athena:{self.region}:{self.account}"
+        iam.Grant.add_to_principal(
+            grantee=role,
+            actions=[
+                "athena:ListDataCatalogs",
+                "athena:ListWorkGroups",
+            ],
+            resource_arns=["*"],
+        )
+        iam.Grant.add_to_principal(
+            grantee=role,
+            actions=[
+                "athena:GetDataCatalog",
+                "athena:ListDatabases",
+                "athena:GetDatabase",
+                "athena:ListTableMetadata",
+                "athena:GetTableMetadata",
+            ],
+            resource_arns=[f"{athena_arn}:datacatalog/AwsDataCatalog"],
+        )
+        iam.Grant.add_to_principal(
+            grantee=role,
+            actions=[
+                "athena:StartQueryExecution",
+                "athena:StopQueryExecution",
+                "athena:GetQueryExecution",
+                "athena:GetQueryResults",
+                "athena:GetQueryResultsStream",
+                "athena:BatchGetQueryExecution",
+                "athena:GetWorkGroup",
+            ],
+            resource_arns=[f"{athena_arn}:workgroup/{self.workgroup.ref}"],
+        )
+        return role

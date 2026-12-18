@@ -74,7 +74,7 @@ Các doanh nghiệp E-commerce/Merchant xử lý **30.000+ đơn hàng/ngày** (
 - **Chaos Test Suite (`TC-01` → `TC-06`):** Kiểm chứng FIFO sequencing, Retry delivery loop, Out-of-order stale rejection, Idempotent event log, Log array explosion, và Trino/Athena SQL parity ([docs/reports/member5-test-report.md](../reports/member5-test-report.md)).
 - **PII & BI Verification:** Xác thực qua `scripts/scan_pii.py` và `scripts/verify_bi_kpis.py`.
 
-### Minh chứng triển khai trên AWS Console (Placeholders)
+### Minh chứng triển khai trên AWS Console
 - **Ảnh 1 — AWS CloudFormation (5 CDK stacks `CREATE_COMPLETE` / `UPDATE_COMPLETE`):**
   ![AWS CloudFormation 5 Stacks](aws-console-cloudformation.png)
 - **Ảnh 2 — Amazon SQS FIFO & DLQs (`WebhookQueue.fifo` & 0 messages trong toàn bộ DLQ):**
