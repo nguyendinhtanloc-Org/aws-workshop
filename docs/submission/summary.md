@@ -18,8 +18,8 @@
 | **Member 1** *(Nguyễn Tiến Đạt)* | Tech Lead & Webhook Ingestion | Docker local harness, API Gateway + HMAC-SHA256, Webhook Receiver Lambda, SQS FIFO, 03:00 AM Reconciliation Job |
 | **Member 2** *(Đinh Hoàng Phương)* | Real-Time Serving & State Machine | Processor Lambda, 2-Level Hierarchical State Machine (`delivery_attempt`, `phase_rank`, `is_terminal`), DynamoDB Conditional Writes, Bronze Parquet dump |
 | **Member 3** *(Nguyễn Đình Tấn Lộc)* | Data Lakehouse & Athena Iceberg | Apache Iceberg v2 DDL (`silver.order_events`, `silver.orders`, `gold.*`), Athena v3 Serverless `MERGE INTO`, Partition Pruning, AWS Step Functions (Hourly Curation & 02:00 AM `OPTIMIZE`/`VACUUM`) |
-| **Member 4** *(Nguyễn Vũ Minh)* | Data Governance, Security & Compliance | AWS KMS CMK, IAM Least Privilege Matrix, S3 Lifecycle, PII Masking Views & Redaction tuân thủ Luật 91/2025/QH15 |
-| **Member 5** *(Võ Minh Khôi)* | QA, Chaos Testing & BI | Webhook & 60-day multi-shop dataset simulator, 6-scenario Chaos Test Suite (`TC-01`..`TC-06`), Amazon QuickSight Dashboard |
+| **Member 4** *(Võ Minh Khôi)* | Data Governance, Security & Compliance | AWS KMS CMK, IAM Least Privilege Matrix, S3 Lifecycle, PII Masking Views & Redaction tuân thủ Luật 91/2025/QH15 |
+| **Member 5** *(Nguyễn Vũ Minh)* | QA, Chaos Testing & BI | Webhook & 60-day multi-shop dataset simulator, 6-scenario Chaos Test Suite (`TC-01`..`TC-06`), Amazon QuickSight Dashboard |
 
 ---
 
@@ -49,10 +49,13 @@ Các doanh nghiệp E-commerce/Merchant xử lý **30.000+ đơn hàng/ngày** (
 
 ---
 
-## 4. Dự toán Chi phí (AWS Pricing Calculator)
+## 4. Dự toán Chi phí (AWS Pricing Calculator) & Minh chứng Billing thực tế
 
-- **Link AWS Pricing Calculator:** `<!-- TODO: Chèn link Share từ https://calculator.aws/ -->`
-- **Ảnh chụp bảng tính:** `<!-- TODO: Chèn ảnh chụp AWS Pricing Calculator -->`
+- **Mô hình dự toán (`ap-southeast-1`, tải production 30.000 đơn/ngày):** Tham chiếu theo [AWS Pricing Calculator](https://calculator.aws/) — tổng ước tính **`~$40.30 / tháng`**.
+- **Chi phí thực tế giai đoạn Staging & Demo (AWS Credits `$200.00`):** Toàn bộ quá trình triển khai 5 CDK stacks, chạy `6.68K` webhook, `3.901` đơn trên Iceberg & QuickSight chỉ tiêu tốn **`$1.24` ước tính** (còn **`$198.76`**, thực trả **`$0.00`** trên Cost Explorer across 19 services).
+
+![AWS Credits Summary ($1.24 Used / $198.76 Remaining)](aws-console-cleanup-credits.jpg)
+![AWS Cost Explorer ($0.00 Net Cost)](aws-console-cleanup-billing.png)
 
 | Dịch vụ AWS | Quy cách ước tính (30k đơn/ngày) | Chi phí/tháng |
 |---|---|---|
