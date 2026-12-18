@@ -37,17 +37,31 @@ SELECT
 FROM ghn_analytics.delivery_kpis
 ORDER BY created_date DESC;
 
--- KPI-4: Shipping Fee & COD Revenue Breakdown by Destination Province (No Raw PII)
+-- KPI-4: Shipping Fee & COD Revenue Breakdown by Destination Province (Zero-PII Gold Table)
 SELECT
     created_date,
     to_province_id,
-    COUNT(*) AS total_orders,
-    COUNT_IF(status = 'delivered') AS delivered_orders,
-    COUNT_IF(status = 'returned') AS returned_orders,
-    COALESCE(SUM(shipping_fee), DECIMAL '0.00') AS total_shipping_fee,
-    COALESCE(SUM(cod_amount), DECIMAL '0.00') AS total_cod_amount,
-    ROUND(AVG(CAST(lead_time_hours AS DOUBLE)), 2) AS avg_lead_time_hours
-FROM ghn_analytics.orders_masked
+    SUM(total_orders) AS total_orders,
+    SUM(delivered_orders) AS delivered_orders,
+    SUM(returned_orders) AS returned_orders,
+    COALESCE(SUM(total_shipping_fee), DECIMAL '0.00') AS total_shipping_fee,
+    COALESCE(SUM(total_cod_amount), DECIMAL '0.00') AS total_cod_amount,
+    ROUND(
+        SUM(
+            CASE
+                WHEN avg_lead_time_hours IS NOT NULL
+                    THEN avg_lead_time_hours * CAST(delivered_orders AS DOUBLE)
+            END
+        ) / NULLIF(
+            CAST(
+                SUM(CASE WHEN avg_lead_time_hours IS NOT NULL THEN delivered_orders ELSE 0 END)
+                AS DOUBLE
+            ),
+            0.0
+        ),
+        2
+    ) AS avg_lead_time_hours
+FROM ghn_analytics.route_kpis
 GROUP BY created_date, to_province_id
 ORDER BY created_date DESC, total_orders DESC;
 

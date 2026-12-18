@@ -104,6 +104,37 @@ def test_analytics_stack_synthesizes_athena_and_step_functions() -> None:
             "AWS::Events::Rule",
             {"ScheduleExpression": "cron(15 0-18,20-23 * * ? *)"},
         )
+        # QuickSight least-privilege BI role: Gold tables only, zero raw/orders PII access.
+        template.has_resource_properties(
+            "AWS::IAM::Role",
+            {
+                "AssumeRolePolicyDocument": {
+                    "Statement": Match.array_with([
+                        Match.object_like({
+                            "Action": "sts:AssumeRole",
+                            "Effect": "Allow",
+                            "Principal": {"Service": "quicksight.amazonaws.com"},
+                        })
+                    ])
+                }
+            },
+        )
+        qs_policies = [
+            pol for logical_id, pol in template.find_resources("AWS::IAM::Policy").items()
+            if "QuickSightBiRole" in logical_id
+        ]
+        assert len(qs_policies) == 1
+        qs_policy_str = str(qs_policies[0])
+        for gold_table in ("delivery_kpis", "shop_daily_kpis", "route_kpis"):
+            assert f"iceberg/ghn_analytics/{gold_table}/*" in qs_policy_str
+            assert f"/{gold_table}" in qs_policy_str
+        assert "AnalyticsDatabase" in qs_policy_str
+        assert "kms:Decrypt" in qs_policy_str
+        assert "athena:GetQueryResults" in qs_policy_str
+        assert "iceberg/ghn_analytics/orders/" not in qs_policy_str
+        assert "/orders" not in qs_policy_str
+        assert "raw/*" not in qs_policy_str
+        assert "QuickSightBiRoleArn" in template.to_json()["Outputs"]
     finally:
         if created_placeholder:
             shutil.rmtree(processor_dir, ignore_errors=True)

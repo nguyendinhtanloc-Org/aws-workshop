@@ -121,7 +121,7 @@ class IngestionStack(Stack):
             "WebhookReceiver",
             code_path="build/lambda-ingestor",
             handler="webhook_handler.lambda_handler",
-            reserved_concurrent_executions=10,
+            reserved_concurrent_executions=50,
             log_retention=base.log_retention,
             environment={
                 **shared,
