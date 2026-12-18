@@ -41,7 +41,7 @@ class ProcessingStack(Stack):
             code_path="build/lambda-processor",
             timeout=Duration.minutes(2),
             memory_size=1024,
-            reserved_concurrent_executions=5,
+            reserved_concurrent_executions=20,
             dead_letter_queue=self.processing_dlq,
             environment={
                 "ORDERS_TABLE_NAME": base.orders_table.table_name,

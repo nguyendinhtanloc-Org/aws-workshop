@@ -294,19 +294,19 @@ Deploy toàn bộ CDK lên AWS staging. Dựng dashboard QuickSight (4 KPI: FADR
 
 ---
 
-## 12. Việc còn tồn đọng trong repo
+## 12. Trạng thái hoàn thiện & Hạng mục chuẩn bị nộp bài
 
-Những mục dưới đây đã có code hoặc tài liệu nhưng chưa được nối vào kiến trúc đích - cần chốt trước khi deploy production:
+Phần mã nguồn, CDK, SQL Lakehouse, bảo mật và kiểm thử tự động đã được hoàn thiện theo kiến trúc đích v5.0:
 
-| Hạng mục | Hiện trạng | Việc cần làm |
+| Hạng mục | Hiện trạng trong repo | Ghi chú hoàn tất trước khi nộp |
 |---|---|---|
-| **API Gateway + Webhook Receiver** | `webhook_handler.py` + test đã có, chưa được wire | Khai báo API Gateway, SQS FIFO, gắn Webhook Receiver trong `IngestionStack` (D10 của Member 1) |
-| **Reconciliation job** | Chưa có | Lambda 03:00 đọc watchlist, poll đối soát, đẩy vào FIFO (D6-D7) |
-| **Fencing lease + batch hash** | Chưa có | Chống 2 process tranh chấp poll; short-circuit khi payload không đổi (D8-D9) |
-| **Athena Iceberg trên CDK** | SQL có trong `sql/`, chưa có stack tương ứng | `AnalyticsStack` hiện tại còn là Glue PySpark - cần chuyển sang Athena `MERGE` theo ADR 005 |
-| **Streaming stack** | Removed 2026-11-18 | No Kinesis/Firehose; complete the Athena/Iceberg ingestion path separately |
-| **Gold KPI SQL** | `silver_to_gold.py` (Glue) và `sql/` chưa khớp nhau | Một nguồn duy nhất cho `gold.delivery_kpis`, gắn với định nghĩa KPI ở mục 6 |
-| **QuickSight** | Thư mục `quicksight/` rỗng | Export dashboard dưới dạng code (D12-D13 của Member 5) |
+| **API Gateway + Webhook Receiver + SQS FIFO** | Đã cài đặt trong `webhook_handler.py` & `IngestionStack` | Chụp ảnh AWS Console sau khi deploy staging |
+| **Reconciliation job + Watchlist** | Đã cài đặt trong `reconciler.py`, `watchlist.py` & `IngestionStack` | Test trigger EventBridge trên AWS |
+| **Athena Iceberg & Step Functions trên CDK** | Đã chuyển `AnalyticsStack` sang Step Functions + Athena v3 Iceberg (`sql/01`–`10`) | Chụp ảnh Step Functions execution xanh & Athena query |
+| **Streaming stack (Kinesis/Firehose)** | Đã gỡ bỏ hoàn toàn (`2026-11-18`) | Đúng định hướng tối ưu chi phí ADR 005 |
+| **Gold KPI SQL & Star Schema** | Đã hoàn thiện `sql/07`, `sql/09`, `sql/10` + `quicksight/kpi_queries.sql` | Chụp ảnh QuickSight Dashboard |
+| **Bảo mật Luật 91/2025 & Chaos Test** | Đã hoàn thiện `sql/05`, `redact_order.py`, `scan_pii.py`, `run_chaos_suite.py` | Đính kèm báo cáo `docs/reports/member5-test-report.md` |
+| **Minh chứng nộp FCAJ** | Đã tạo sẵn `docs/cleanup.md`, `docs/submission/summary.md`, `aws-architecture.drawio.xml` | Bổ sung ảnh AWS Console, ảnh Pricing Calculator & link Video Demo |
 
 ---
 

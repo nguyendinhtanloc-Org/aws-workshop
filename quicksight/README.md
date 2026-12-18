@@ -46,7 +46,7 @@ Tài liệu thiết kế lớp BI vận hành cho nền tảng **GHN Enterprise 
 | **KPI-1: Daily Volume & FADR (%)** | `delivery_kpis` | `100.0 * first_attempt_delivered / NULLIF(first_attempt_completed, 0)` | `< 90%` cảnh báo vận hành |
 | **KPI-2: Return Rate (%)** *(Mature Cohort)* | `delivery_kpis` | `100.0 * returned_orders / NULLIF(mature_cohort_orders, 0)` | `> 10%` cần phân tích theo tỉnh/shop |
 | **KPI-3: Avg Lead Time (Hours)** | `delivery_kpis` | `AVG(lead_time_hours)` của đơn đã giao | `> 2x` trung bình 30 ngày |
-| **KPI-4: Shipping Fee & COD theo tỉnh** | `orders_masked` | `SUM(shipping_fee)`, `SUM(cod_amount)` nhóm theo `created_date, to_province_id` | Không chứa PII |
+| **KPI-4: Shipping Fee & COD theo tỉnh** | `route_kpis` | `SUM(total_shipping_fee)`, `SUM(total_cod_amount)` nhóm theo `created_date, to_province_id` | Không chứa PII (0 PII Gold table) |
 | **KPI-5: Merchant Shop Leaderboard** | `shop_daily_kpis` | Xếp hạng Shop & Ngành hàng theo tổng đơn, FADR %, Return Rate %, SLA %, COD | Return Rate > 15% cần rà soát shop |
 | **KPI-6: Route Performance Heatmap** | `route_kpis` | Top 20 tuyến `Origin → Destination` theo vùng Bắc/Trung/Nam, Lead Time & SLA % | SLA < 70% cần kiểm tra tuyến tắc nghẽn |
 | **KPI-7: Service-Level SLA Breakdown** | `route_kpis` | `100.0 * SUM(sla_met_orders) / NULLIF(SUM(sla_evaluated_orders), 0)` theo gói dịch vụ & nội/liên miền | Đánh giá SLA từng gói dịch vụ |
@@ -74,16 +74,15 @@ python3 scripts/verify_bi_kpis.py \
 
 ## 4. Hướng dẫn triển khai Amazon QuickSight trên AWS
 
-1. **Cấp quyền IAM cho QuickSight:**
-   - Trong QuickSight → **Manage QuickSight → Security & permissions**, cấp quyền đọc **Amazon Athena**, **AWS Glue Data Catalog**, bucket kết quả Athena (`AthenaResultsBucket`) và KMS key tương ứng cho `curated_bucket` (chỉ áp dụng cho `delivery_kpis` và `orders_masked`).
+1. **Cấp quyền IAM cho QuickSight (dùng Custom Role do CDK tạo):**
+   - Trong QuickSight → **Manage QuickSight → Security & permissions → IAM Role**, chọn `QuickSightBiRole` (ARN nằm ở output `QuickSightBiRoleArn` của stack `analytics`). Role này chỉ cấp quyền đọc 3 bảng Gold (`delivery_kpis`, `shop_daily_kpis`, `route_kpis`), `AthenaResultsBucket`, workgroup `ghn-analytics` và `kms:Decrypt` trên `CuratedDataKey` — chặn hoàn toàn bảng gốc `ghn_analytics.orders` và `raw_bucket`.
 2. **Tạo Data Source:**
    - **Datasets → New dataset → Athena**.
    - Đặt tên `ghn-athena-v3`, chọn Athena Workgroup: **`ghn-analytics`** → bấm **Validate connection**.
-3. **Tạo 4 Datasets (chọn chế độ SPICE, lịch refresh hàng giờ sau Step Functions):**
+3. **Tạo 3 Datasets Gold (chọn chế độ SPICE, lịch refresh hàng giờ sau Step Functions):**
    - Dataset 1: `ghn_analytics.delivery_kpis` (KPI-1, KPI-2, KPI-3 và KPI Cards).
-   - Dataset 2: `ghn_analytics.orders_masked` (KPI-4 theo `to_province_id` và `PRIVACY-CHECK`).
-   - Dataset 3: `ghn_analytics.shop_daily_kpis` (KPI-5 Merchant Shop Leaderboard & Avg SLA Compliance Card).
-   - Dataset 4: `ghn_analytics.route_kpis` (KPI-6 Route Heatmap & KPI-7 Service-Level SLA Breakdown).
+   - Dataset 2: `ghn_analytics.shop_daily_kpis` (KPI-5 Merchant Shop Leaderboard & Avg SLA Compliance Card).
+   - Dataset 3: `ghn_analytics.route_kpis` (KPI-4 Shipping Fee & COD theo tỉnh, KPI-6 Route Heatmap & KPI-7 Service-Level SLA Breakdown).
    - Đối chiếu bằng các câu SQL chuẩn trong [`quicksight/kpi_queries.sql`](kpi_queries.sql).
 4. **Dựng Analysis & Filter:**
    - Tạo 4 KPI cards ở hàng trên và 4 biểu đồ theo layout mục 2.

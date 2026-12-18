@@ -1,0 +1,225 @@
+<mxfile host="app.diagrams.net" modified="2026-12-15T06:25:00.000Z" agent="draw.io" version="24.7.17" type="device">
+  <diagram id="ghn-aws-lakehouse-arch" name="GHN Logistics Analytics Platform">
+    <mxGraphModel dx="1760" dy="1060" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1680" pageHeight="1040" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Title -->
+        <mxCell id="title" value="GHN Logistics Analytics Platform — Serverless Dual-Path Data Lakehouse (AWS ap-southeast-1)" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=19;fontStyle=1;fontColor=#232F3E;" vertex="1" parent="1">
+          <mxGeometry x="30" y="16" width="1100" height="32" as="geometry" />
+        </mxCell>
+
+        <!-- External Source: GHN -->
+        <mxCell id="grp_ext" value="External Partner (GHN)" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fillColor=#F7F7F7;strokeColor=#666666;dashed=1;fontStyle=1;fontColor=#333333;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="30" y="70" width="190" height="385" as="geometry" />
+        </mxCell>
+        <mxCell id="ghn_wh" value="GHN Webhook&#xa;(create, switch_status,&#xa;update_weight)" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3E;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.internet_alt2;" vertex="1" parent="grp_ext">
+          <mxGeometry x="61" y="55" width="68" height="68" as="geometry" />
+        </mxCell>
+        <mxCell id="ghn_api" value="GHN Shipping API&#xa;(POST /detail&#xa;Daily Reconciliation)" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3E;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.client;" vertex="1" parent="grp_ext">
+          <mxGeometry x="61" y="230" width="68" height="68" as="geometry" />
+        </mxCell>
+
+        <!-- AWS Cloud Boundary -->
+        <mxCell id="aws_cloud" value="AWS Cloud — Region: ap-southeast-1 (Singapore)" style="points=[[0,0],[0.25,0],[0.5,0],[0.75,0],[1,0],[1,0.25],[1,0.5],[1,0.75],[1,1],[0.75,1],[0.5,1],[0.25,1],[0,1],[0,0.75],[0,0.5],[0,0.25]];outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=13;fontStyle=1;container=1;pointerEvents=0;collapsible=0;recursiveResize=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_aws_cloud_alt;strokeColor=#232F3E;fillColor=#FFFFFF;verticalAlign=top;align=left;spacingLeft=38;spacingTop=4;fontColor=#232F3E;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="260" y="60" width="1380" height="940" as="geometry" />
+        </mxCell>
+
+        <!-- 1. Ingestion Layer -->
+        <mxCell id="grp_ingest" value="1. Ingestion Layer (Webhook-First + 03:00 AM Reconciliation)" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fillColor=#FFF8F0;strokeColor=#ED7100;fontStyle=1;fontColor=#B04A00;fontSize=12;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="25" y="45" width="530" height="395" as="geometry" />
+        </mxCell>
+        <mxCell id="apigw" value="API Gateway&#xa;(HMAC-SHA256)" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#8C4FFF;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.api_gateway;" vertex="1" parent="grp_ingest">
+          <mxGeometry x="40" y="55" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="recv_lambda" value="Webhook Receiver&#xa;Lambda (ARM64)" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#ED7100;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;" vertex="1" parent="grp_ingest">
+          <mxGeometry x="225" y="55" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="sqs_fifo" value="SQS FIFO&#xa;(GroupId=order_code)" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#E7157B;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.sqs;" vertex="1" parent="grp_ingest">
+          <mxGeometry x="415" y="55" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="eb_recon" value="EventBridge&#xa;03:00 AM Cron" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#E7157B;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.eventbridge;" vertex="1" parent="grp_ingest">
+          <mxGeometry x="40" y="220" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="s3_raw" value="S3 Raw (raw/)&#xa;JSON Audit&#xa;30d -&gt; Glacier" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#7AA116;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.s3;" vertex="1" parent="grp_ingest">
+          <mxGeometry x="225" y="220" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="recon_lambda" value="Reconciliation&#xa;Lambda (ARM64)" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#ED7100;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;" vertex="1" parent="grp_ingest">
+          <mxGeometry x="415" y="220" width="60" height="60" as="geometry" />
+        </mxCell>
+
+        <!-- 2. Operational Serving Layer (Fast-Path) -->
+        <mxCell id="grp_serve" value="2. Fast-Path: Operational Serving (&lt;15ms Point Lookup)" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fillColor=#F0F6FF;strokeColor=#3B48CC;fontStyle=1;fontColor=#24308A;fontSize=12;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="600" y="45" width="390" height="395" as="geometry" />
+        </mxCell>
+        <mxCell id="proc_lambda" value="Processor Lambda&#xa;(Transform +&#xa;2-Level State Machine)" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#ED7100;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;" vertex="1" parent="grp_serve">
+          <mxGeometry x="50" y="140" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="ddb_orders" value="DynamoDB&#xa;Orders + Watchlist&#xa;(pk=ORDER#code)" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#3B48CC;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.dynamodb;" vertex="1" parent="grp_serve">
+          <mxGeometry x="255" y="65" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="sqs_dlq" value="SQS DLQ&#xa;(Malformed JSON)" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#E7157B;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.sqs;" vertex="1" parent="grp_serve">
+          <mxGeometry x="255" y="245" width="60" height="60" as="geometry" />
+        </mxCell>
+
+        <!-- 3. Analytical Lakehouse Layer -->
+        <mxCell id="grp_analytics" value="3. Analytical Path: Serverless Apache Iceberg Lakehouse (Athena v3 + Step Functions)" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fillColor=#F3FAF0;strokeColor=#7AA116;fontStyle=1;fontColor=#3E5B08;fontSize=12;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="25" y="485" width="965" height="425" as="geometry" />
+        </mxCell>
+        <mxCell id="s3_bronze" value="S3 Bronze (bronze/)&#xa;Parquet Staging" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#7AA116;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.s3;" vertex="1" parent="grp_analytics">
+          <mxGeometry x="55" y="70" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="step_fn" value="Step Functions&#xa;(Hourly Curation +&#xa;02:00 AM Maintenance)" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#E7157B;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.step_functions;" vertex="1" parent="grp_analytics">
+          <mxGeometry x="55" y="275" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="athena" value="Amazon Athena v3&#xa;Serverless MERGE INTO&#xa;OPTIMIZE / VACUUM" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#8C4FFF;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.athena;" vertex="1" parent="grp_analytics">
+          <mxGeometry x="275" y="105" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="glue_cat" value="Glue Data Catalog&#xa;(Apache Iceberg v2)" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#8C4FFF;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.glue_data_catalog;" vertex="1" parent="grp_analytics">
+          <mxGeometry x="275" y="295" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="ice_silver" value="S3 Silver (Iceberg)&#xa;silver.order_events&#xa;silver.orders&#xa;(Law 91 Masked Views)" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#7AA116;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.s3;" vertex="1" parent="grp_analytics">
+          <mxGeometry x="520" y="65" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="ice_gold" value="S3 Gold (Iceberg)&#xa;gold.delivery_kpis&#xa;gold.shop_daily_kpis&#xa;gold.route_kpis" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#7AA116;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.s3;" vertex="1" parent="grp_analytics">
+          <mxGeometry x="520" y="265" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="quicksight" value="Amazon QuickSight&#xa;(Executive BI&#xa;Dashboards)" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#8C4FFF;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.quicksight;" vertex="1" parent="grp_analytics">
+          <mxGeometry x="815" y="165" width="60" height="60" as="geometry" />
+        </mxCell>
+
+        <!-- 4. Security & Observability Pillar -->
+        <mxCell id="grp_sec" value="4. Security, Privacy (Law 91/2025) &amp; Observability" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fillColor=#FFF0F3;strokeColor=#DD344C;fontStyle=1;fontColor=#9B1B2E;fontSize=12;" vertex="1" parent="aws_cloud">
+          <mxGeometry x="1025" y="45" width="330" height="865" as="geometry" />
+        </mxCell>
+        <mxCell id="secrets" value="Secrets Manager&#xa;(GHN API Token &amp;&#xa;HMAC Secret)" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#DD344C;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.secrets_manager;" vertex="1" parent="grp_sec">
+          <mxGeometry x="135" y="65" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="kms" value="AWS KMS (CMK)&#xa;At-Rest Encryption&#xa;(S3, DDB, SQS)" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#DD344C;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.key_management_service;" vertex="1" parent="grp_sec">
+          <mxGeometry x="135" y="220" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="iam" value="IAM Roles&#xa;(Least Privilege)" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#DD344C;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.identity_and_access_management;" vertex="1" parent="grp_sec">
+          <mxGeometry x="135" y="375" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="cw" value="Amazon CloudWatch&#xa;(Logs, Metrics,&#xa;DLQ &amp; 5xx Alarms)" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#E7157B;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.cloudwatch;" vertex="1" parent="grp_sec">
+          <mxGeometry x="135" y="530" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="sns" value="Amazon SNS&#xa;(Alert Email &amp;&#xa;Budget 80%)" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#E7157B;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=11;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.sns;" vertex="1" parent="grp_sec">
+          <mxGeometry x="135" y="720" width="60" height="60" as="geometry" />
+        </mxCell>
+
+        <!-- ================= EDGES (Clean, Zero-Overlap Routing) ================= -->
+
+        <!-- GHN Webhook -> API Gateway -->
+        <mxCell id="e1" value="HTTPS POST" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#232F3E;strokeWidth=2;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="ghn_wh" target="apigw">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- API Gateway -> Webhook Receiver -> SQS FIFO -->
+        <mxCell id="e2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#232F3E;strokeWidth=2;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="grp_ingest" source="apigw" target="recv_lambda">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" value="Raw Backup" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7AA116;strokeWidth=1.5;fontSize=10;labelBackgroundColor=#FFF8F0;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="grp_ingest" source="recv_lambda" target="s3_raw">
+          <mxGeometry y="8" relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e4" value="Push FIFO" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#232F3E;strokeWidth=2;fontSize=10;labelBackgroundColor=#FFF8F0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="grp_ingest" source="recv_lambda" target="sqs_fifo">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- EventBridge 03:00 -> Reconciliation (routed cleanly below S3 Raw) -->
+        <mxCell id="e5" value="03:00 AM Trigger" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#E7157B;strokeWidth=1.5;dashed=1;fontSize=10;labelBackgroundColor=#FFF8F0;exitX=0.5;exitY=1;entryX=0.5;entryY=1;" edge="1" parent="grp_ingest" source="eb_recon" target="recon_lambda">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="70" y="360" />
+              <mxPoint x="445" y="360" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- Reconciliation -> SQS FIFO (straight up) -->
+        <mxCell id="e6" value="Backfill" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#E7157B;strokeWidth=1.5;dashed=1;fontSize=10;labelBackgroundColor=#FFF8F0;exitX=0.5;exitY=0;entryX=0.5;entryY=1;" edge="1" parent="grp_ingest" source="recon_lambda" target="sqs_fifo">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Reconciliation -> GHN API (routed cleanly along bottom outside S3 Raw) -->
+        <mxCell id="e7" value="Poll Open Orders" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#666666;strokeWidth=1.5;dashed=1;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.25;exitY=1;entryX=1;entryY=0.5;" edge="1" parent="1" source="recon_lambda" target="ghn_api">
+          <mxGeometry x="-0.25" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="715" y="482" />
+              <mxPoint x="240" y="482" />
+              <mxPoint x="240" y="334" />
+            </Array>
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+
+        <!-- SQS FIFO -> Processor Lambda -->
+        <mxCell id="e8" value="Consume" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#232F3E;strokeWidth=2;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="aws_cloud" source="sqs_fifo" target="proc_lambda">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Processor Lambda -> DynamoDB (clean upper branch) -->
+        <mxCell id="e9" value="Conditional Put" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#3B48CC;strokeWidth=2;fontSize=10;labelBackgroundColor=#F0F6FF;exitX=1;exitY=0.3;entryX=0;entryY=0.5;" edge="1" parent="grp_serve" source="proc_lambda" target="ddb_orders">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Processor Lambda -> SQS DLQ (clean lower branch, zero overlap with DDB) -->
+        <mxCell id="e10" value="Malformed" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#DD344C;strokeWidth=1.5;dashed=1;fontSize=10;labelBackgroundColor=#F0F6FF;exitX=1;exitY=0.75;entryX=0;entryY=0.5;" edge="1" parent="grp_serve" source="proc_lambda" target="sqs_dlq">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Processor Lambda -> S3 Bronze (routed cleanly through horizontal corridor y=462) -->
+        <mxCell id="e11" value="Parquet Dump" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7AA116;strokeWidth=2;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="aws_cloud" source="proc_lambda" target="s3_bronze">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="680" y="462" />
+              <mxPoint x="110" y="462" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- Analytics internal edges -->
+        <mxCell id="e12" value="Read Bronze" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7AA116;strokeWidth=2;fontSize=10;labelBackgroundColor=#F3FAF0;exitX=1;exitY=0.5;entryX=0;entryY=0.35;" edge="1" parent="grp_analytics" source="s3_bronze" target="athena">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e13" value="Orchestrate" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#E7157B;strokeWidth=1.5;fontSize=10;labelBackgroundColor=#F3FAF0;exitX=1;exitY=0.5;entryX=0;entryY=0.75;" edge="1" parent="grp_analytics" source="step_fn" target="athena">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="195" y="305" />
+              <mxPoint x="195" y="150" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e14" value="Metadata" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8C4FFF;strokeWidth=1.5;dashed=1;fontSize=10;labelBackgroundColor=#F3FAF0;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="grp_analytics" source="athena" target="glue_cat">
+          <mxGeometry y="12" relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e15" value="MERGE INTO" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7AA116;strokeWidth=2;fontSize=10;labelBackgroundColor=#F3FAF0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="grp_analytics" source="athena" target="ice_silver">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e16" value="Aggregate KPIs" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7AA116;strokeWidth=2;fontSize=10;labelBackgroundColor=#F3FAF0;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="grp_analytics" source="ice_silver" target="ice_gold">
+          <mxGeometry y="12" relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e17" value="Masked View" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8C4FFF;strokeWidth=2;fontSize=10;labelBackgroundColor=#F3FAF0;exitX=1;exitY=0.5;entryX=0;entryY=0.3;" edge="1" parent="grp_analytics" source="ice_silver" target="quicksight">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e18" value="BI Queries" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8C4FFF;strokeWidth=2;fontSize=10;labelBackgroundColor=#F3FAF0;exitX=1;exitY=0.5;entryX=0;entryY=0.7;" edge="1" parent="grp_analytics" source="ice_gold" target="quicksight">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- CloudWatch -> SNS -->
+        <mxCell id="e19" value="Notify" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#E7157B;strokeWidth=2;fontSize=10;labelBackgroundColor=#FFF0F3;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="grp_sec" source="cw" target="sns">
+          <mxGeometry y="12" relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

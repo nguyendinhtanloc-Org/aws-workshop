@@ -8,11 +8,11 @@ Thư mục này chứa 5 tài liệu **"Vừa chạy vừa giải thích" (Run-a
 
 | STT | Module | Thành viên phụ trách | Tài liệu |
 |---:|---|---|---|
-| 1 | **Ingestion, Local Harness, Webhook & Reconciliation** | Member 1 | [01-ingestion-webhook.md](01-ingestion-webhook.md) |
-| 2 | **Real-time Serving, Processor & Two-Level State Machine** | Member 2 | [02-serving-state-machine.md](02-serving-state-machine.md) |
-| 3 | **Data Lakehouse Core & Apache Iceberg (Trino / Athena)** | Member 3 | [03-lakehouse-iceberg.md](03-lakehouse-iceberg.md) |
-| 4 | **Data Security, PII Masking & Luật 91/2025/QH15** | Member 4 | [04-security-compliance.md](04-security-compliance.md) |
-| 5 | **Chaos Testing, Data Simulator & BI Analytics** | Member 5 | [05-chaos-testing-bi.md](05-chaos-testing-bi.md) |
+| 1 | **Ingestion, Local Harness, Webhook & Reconciliation** | Member 1 *(Nguyễn Tiến Đạt)* | [01-ingestion-webhook.md](01-ingestion-webhook.md) |
+| 2 | **Real-time Serving, Processor & Two-Level State Machine** | Member 2 *(Đinh Hoàng Phương)* | [02-serving-state-machine.md](02-serving-state-machine.md) |
+| 3 | **Data Lakehouse Core & Apache Iceberg (Trino / Athena)** | Member 3 *(Nguyễn Đình Tấn Lộc)* | [03-lakehouse-iceberg.md](03-lakehouse-iceberg.md) |
+| 4 | **Data Security, PII Masking & Luật 91/2025/QH15** | Member 4 *(Nguyễn Vũ Minh)* | [04-security-compliance.md](04-security-compliance.md) |
+| 5 | **Chaos Testing, Data Simulator & BI Analytics** | Member 5 *(Võ Minh Khôi)* | [05-chaos-testing-bi.md](05-chaos-testing-bi.md) |
 
 ---
 

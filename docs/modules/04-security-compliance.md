@@ -1,6 +1,6 @@
 # Module 04: Data Security, PII Masking & Tuân thủ Luật 91/2025/QH15
 
-- **Thành viên phụ trách:** Member 4 *(Data Governance, Security & Compliance Engineer)*
+- **Thành viên phụ trách:** Member 4 — Nguyễn Vũ Minh *(Data Governance, Security & Compliance Engineer)*
 - **Kiến trúc tham chiếu:** [ADR 006](../adr/006-data-privacy-retention-under-law-91-2025.md)
 
 ---

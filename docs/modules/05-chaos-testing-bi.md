@@ -1,6 +1,6 @@
 # Module 05: Chaos Testing, Data Simulator & BI Analytics
 
-- **Thành viên phụ trách:** Member 5 *(QA, Chaos Testing & BI Engineer)*
+- **Thành viên phụ trách:** Member 5 — Võ Minh Khôi *(QA, Chaos Testing & BI Engineer)*
 - **Kiến trúc tham chiếu:** [docs/PROPOSAL.md](../PROPOSAL.md), [docs/TEAM_TIMELINE.md](../TEAM_TIMELINE.md)
 
 ---
